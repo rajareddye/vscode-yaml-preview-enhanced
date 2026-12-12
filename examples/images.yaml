@@ -1,0 +1,35 @@
+# Pictures in YAML: SVG and PNG files, embedded data URIs, inline <svg>
+# markup and PlantUML diagrams all render inline in the Document view.
+- id: doc:pictures
+  type: documentation
+  metadata:
+    owner: docs-team
+    status: draft
+  text: |
+    Every kind of picture works in prose too. A PNG file next to this YAML,
+    written as Markdown: ![Sales per quarter](images/chart.png)
+
+    And an SVG file: ![Logo](images/logo.svg)
+  logo: images/logo.svg      # an SVG file next to this YAML
+  chart: images/chart.png    # a PNG file
+  badge: data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAYCAIAAADF1mwTAAACD0lEQVR4nGOUk9NjGMqAaaAdQClgwRQS6/GivzuIBK9KtqGJoMfAYHY9AzbnMeGXHoQAzZFMuCQGM0B2KhOm0JAAcAcP+VJoyHsASzFKJOBh5WgwCxVg4/7w62vDqdVffv+AS/kpmvgqGHOzsE+6tP3Ey9vUcCdOQH4MJGk6nn99P2X/jAuvHyRoOMDFBdm5feSN0g/MqjqxvNjQlwpuxAtI8MAy1zxRTj4GBgY2JpZ1nsXWkuq7Hl9iYGDY+fiijaQGXBk/G9eqO8f//f//8vtHfjYuqrsYDZDggb1PrthLaTEwMBiLKR17cUuIneftj88MDAxvf3wW4uCBK3vw+fWeJ5cZGBicZXQOP7tObQejAxI8sOfJZTspTQYGBjspzT2PL+NXLMMjHKtuN+XyDopcRwQgwQMPP78WYOfiZmVXF5C6+Obhu59fhDl4GRgYhDl43/34gqySi4WtzSKy+fTa9z+/Utm9GIC0THzw6fUEDYer7x7/Z/h/9PlNN1k9BgYGd1n9oy9uMjAwcLGwMTAwMDIwNpiFLb11+Mq7x7RwMRogzQN7nlyOVrPd/fgyAwPDvOv7DUUV5zhmGIgqzL++n4GBocsqhoGBwUfByEJcNUjJfKZDWr9NPC0cjQwYIR2aIdeUYIA1rZmQOUMIwB3MhCk0+AGyU5lwSQxagOZI9Ew8yP2A6TzG0VGJAQYAPq6iC3E4puUAAAAASUVORK5CYII=
+  note: |
+    <svg xmlns="http://www.w3.org/2000/svg" width="260" height="70" viewBox="0 0 260 70">
+      <rect width="260" height="70" rx="10" fill="#fff7e6" stroke="#d6a24a"/>
+      <circle cx="35" cy="35" r="18" fill="#d6a24a"/>
+      <text x="35" y="41" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="18" fill="#fff">!</text>
+      <text x="66" y="31" font-family="Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#6b4a0b">Inline SVG</text>
+      <text x="66" y="51" font-family="Helvetica, Arial, sans-serif" font-size="13" fill="#6b4a0b">written right in the YAML</text>
+    </svg>
+  flow:
+    title: Sequence diagram (PlantUML)
+    plantuml: |
+      @startuml
+      participant Editor
+      participant Preview
+      participant PlantUML
+      Editor -> Preview: YAML changed
+      Preview -> PlantUML: diagram source
+      PlantUML --> Preview: SVG or PNG
+      Preview --> Editor: shown inline
+      @enduml

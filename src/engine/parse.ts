@@ -13,9 +13,7 @@ import {
   YAMLMap,
   YAMLSeq,
 } from 'yaml';
-import { escapePointerSegment } from './pointer';
 import {
-  AnchorInfo,
   DEFAULT_PARSE_OPTIONS,
   Issue,
   KeyInfo,
@@ -31,6 +29,10 @@ import {
 /** Nodes nested deeper than this are collapsed into a placeholder. */
 export const MAX_DEPTH = 200;
 
+/** RFC 6901 escaping of one reference token. */
+const escapePointerSegment = (segment: string): string =>
+  segment.replace(/~/g, '~0').replace(/\//g, '~1');
+
 interface Ctx {
   lc: LineCounter;
   text: string;
@@ -38,7 +40,6 @@ interface Ctx {
   nextNid: number;
   aliases: { node: YNode; alias: Alias }[];
   nodeMap: Map<unknown, YNode>;
-  anchors: AnchorInfo[];
 }
 
 type Positioned = { range?: [number, number, number] | null };
@@ -78,29 +79,7 @@ export function parseYaml(
     warningCount,
     lineCount: text.length === 0 ? 0 : text.split('\n').length,
     text,
-    schemaRef: detectSchemaRef(text),
   };
-}
-
-/** `# yaml-language-server: $schema=./schema.json` near the top of the file. */
-export function detectSchemaRef(text: string): string | undefined {
-  const lines = text.split(/\r?\n/, 40);
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (line === '' || line === '---') {
-      continue;
-    }
-    if (!line.startsWith('#')) {
-      return undefined;
-    }
-    const m = /^#\s*yaml-language-server\s*:\s*\$schema\s*=\s*(\S+)/i.exec(
-      line,
-    );
-    if (m) {
-      return m[1];
-    }
-  }
-  return undefined;
 }
 
 function buildDoc(
@@ -118,13 +97,13 @@ function buildDoc(
     nextNid: 0,
     aliases: [],
     nodeMap: new Map(),
-    anchors: [],
   };
 
   const errors = doc.errors.map((e) => toIssue(ctx, e, 'error'));
   const warnings = doc.warnings
     .filter(
-      (w) => !(opts.ignoreUnknownTagWarnings && w.code === 'TAG_RESOLVE_FAILED'),
+      (w) =>
+        !(opts.ignoreUnknownTagWarnings && w.code === 'TAG_RESOLVE_FAILED'),
     )
     .map((w) => toIssue(ctx, w, 'warning'));
 
@@ -136,31 +115,20 @@ function buildDoc(
 
   // Aliases may only point backwards, so resolve them once the whole tree
   // (and therefore every anchor) is known.
-  const byNid = new Map<number, AnchorInfo>(ctx.anchors.map((a) => [a.nid, a]));
   for (const { node, alias } of ctx.aliases) {
     const target = safeResolve(alias, doc);
     const targetNode = target ? ctx.nodeMap.get(target) : undefined;
     if (targetNode) {
       node.alias = { name: alias.source, targetNid: targetNode.nid };
-      const info = byNid.get(targetNode.nid);
-      if (info) {
-        info.usages++;
-      }
     } else {
       node.alias = { name: alias.source, unresolved: true };
-      const issue: Issue = {
+      errors.push({
         severity: 'error',
         message: `Unresolved alias *${alias.source}: no anchor &${alias.source} defined before it`,
         line: node.line,
-        col: node.col,
-        endLine: node.endLine,
-        endCol: node.endCol,
+        col: 1,
         code: 'UNRESOLVED_ALIAS',
-        source: 'yaml',
-        ptr: node.ptr,
-      };
-      errors.push(issue);
-      (node.issues ??= []).push(issue);
+      });
     }
   }
 
@@ -182,19 +150,16 @@ function buildDoc(
     root,
     errors,
     warnings,
-    schemaIssues: [],
     directives: (doc.directives?.toString() ?? '')
       .split('\n')
       .map((l) => l.trim())
       .filter(Boolean),
     commentBefore: cleanComment(doc.commentBefore),
-    commentAfter: cleanComment(doc.comment),
     startLine: start,
     endLine: end,
     json,
     resolveError,
     nodeCount: ctx.nextNid,
-    anchors: ctx.anchors,
   };
 
   function trimEnd(src: string, from: number, to: number): number {
@@ -217,7 +182,9 @@ function dedupeLeadComments(n: YNode, inherited: string | undefined): void {
     delete n.commentBefore;
   }
   const lead = n.commentBefore ?? inherited;
-  n.children?.forEach((c, i) => dedupeLeadComments(c, i === 0 ? lead : undefined));
+  n.children?.forEach((c, i) =>
+    dedupeLeadComments(c, i === 0 ? lead : undefined),
+  );
 }
 
 function safeResolve(alias: Alias, doc: Document) {
@@ -233,18 +200,13 @@ function toIssue(
   err: YAMLError,
   severity: 'error' | 'warning',
 ): Issue {
-  const [s, e] = err.pos ?? [0, 0];
-  const a = ctx.lc.linePos(s);
-  const b = ctx.lc.linePos(Math.max(s, e));
+  const a = ctx.lc.linePos((err.pos ?? [0, 0])[0]);
   return {
     severity,
     message: firstLine(err.message),
     line: a.line || 1,
     col: a.col || 1,
-    endLine: b.line || 1,
-    endCol: b.col || 1,
     code: err.code,
-    source: 'yaml',
   };
 }
 
@@ -264,9 +226,7 @@ interface BuildInfo {
 function buildNode(ctx: Ctx, node: unknown, info: BuildInfo): YNode {
   const r = (node as Positioned | null)?.range ?? undefined;
   const startOffset = info.startOffset ?? r?.[0] ?? 0;
-  const endOffset = Math.max(startOffset, r?.[1] ?? startOffset);
   const s = ctx.lc.linePos(startOffset);
-  const e = ctx.lc.linePos(trimOffset(ctx.text, startOffset, endOffset));
 
   const out: YNode = {
     nid: ctx.nextNid++,
@@ -275,9 +235,6 @@ function buildNode(ctx: Ctx, node: unknown, info: BuildInfo): YNode {
     key: info.key,
     index: info.index,
     line: s.line || info.fallbackLine || 1,
-    col: s.col || 1,
-    endLine: e.line || s.line || 1,
-    endCol: e.col || s.col || 1,
   };
   if (info.before) {
     out.commentBefore = info.before;
@@ -297,13 +254,6 @@ function buildNode(ctx: Ctx, node: unknown, info: BuildInfo): YNode {
   }
   if (anyNode?.anchor) {
     out.anchor = anyNode.anchor;
-    ctx.anchors.push({
-      name: anyNode.anchor,
-      nid: out.nid,
-      ptr: out.ptr,
-      line: out.line,
-      usages: 0,
-    });
   }
   const trailing = cleanComment(anyNode?.comment);
   if (trailing) {
@@ -429,8 +379,9 @@ function nullScalar(): Scalar {
 }
 
 function describeKey(ctx: Ctx, keyNode: unknown): KeyInfo {
-  const line = ctx.lc.linePos((keyNode as Positioned | null)?.range?.[0] ?? 0)
-    .line;
+  const line = ctx.lc.linePos(
+    (keyNode as Positioned | null)?.range?.[0] ?? 0,
+  ).line;
   if (isScalar(keyNode)) {
     if (typeof keyNode.value === 'symbol') {
       return {
@@ -502,10 +453,7 @@ export function classifyScalar(s: Scalar): ScalarInfo {
     case 'boolean':
       return plain('bool', src || String(v));
     case 'number':
-      return plain(
-        Number.isInteger(v) ? 'int' : 'float',
-        src || String(v),
-      );
+      return plain(Number.isInteger(v) ? 'int' : 'float', src || String(v));
     case 'bigint':
       return plain('int', src || v.toString());
     case 'symbol':
@@ -519,7 +467,10 @@ export function classifyScalar(s: Scalar): ScalarInfo {
     return plain('timestamp', src || v.toISOString());
   }
   if (v instanceof Uint8Array) {
-    return plain('binary', `<binary, ${v.length} byte${v.length === 1 ? '' : 's'}>`);
+    return plain(
+      'binary',
+      `<binary, ${v.length} byte${v.length === 1 ? '' : 's'}>`,
+    );
   }
   return plain('string', String(v));
 }
@@ -540,14 +491,6 @@ function cleanComment(c: string | null | undefined): string | undefined {
     .join('\n')
     .trim();
   return out === '' ? undefined : out;
-}
-
-function trimOffset(text: string, start: number, end: number): number {
-  let e = end;
-  while (e > start && (text[e - 1] === '\n' || text[e - 1] === '\r')) {
-    e--;
-  }
-  return e;
 }
 
 function firstLine(s: string): string {

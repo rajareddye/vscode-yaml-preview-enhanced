@@ -2,34 +2,54 @@ const assert = require('assert');
 const { JSDOM } = require('jsdom');
 const E = require('../out/engine');
 
-// Most tests target the tree; others ask for more views explicitly.
-const OPTS = { ...E.DEFAULT_RENDER_OPTIONS, views: ['tree'], markdownKeys: ['description'], protocols: ['http://', 'https://', 'mailto:'] };
-const render = (src, o = {}, popts = {}) => {
-  const parsed = E.parseYaml(src, popts);
+const OPTS = { ...E.DEFAULT_RENDER_OPTIONS, views: ['tree'] };
+const render = (src, o = {}) => {
+  const parsed = E.parseYaml(src);
   const r = E.renderPreview(parsed, { ...OPTS, ...o });
-  const dom = new JSDOM(`<body><main>${r.content}</main><nav>${r.outline}</nav></body>`);
-  return { parsed, r, doc: dom.window.document };
+  const doc = new JSDOM(`<body><main>${r.content}</main></body>`).window
+    .document;
+  return { parsed, r, doc };
 };
+const PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+const SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"><rect width="20" height="10" fill="red"/></svg>';
 
-suite('engine/render', () => {
+suite('render: tree view', () => {
   test('every node gets a row with its source line and JSON pointer', () => {
     const { doc } = render('a: 1\nb:\n  c: [x, y]\n');
     const rows = [...doc.querySelectorAll('.view-tree [data-ptr]')];
-    const byPtr = Object.fromEntries(rows.map((r) => [r.dataset.ptr, r.dataset.line]));
-    assert.deepStrictEqual(byPtr, { '': '1', '/a': '1', '/b': '2', '/b/c': '3', '/b/c/0': '3', '/b/c/1': '3' });
+    const byPtr = Object.fromEntries(
+      rows.map((r) => [r.dataset.ptr, r.dataset.line]),
+    );
+    assert.deepStrictEqual(byPtr, {
+      '': '1',
+      '/a': '1',
+      '/b': '2',
+      '/b/c': '3',
+      '/b/c/0': '3',
+      '/b/c/1': '3',
+    });
   });
 
   test('containers are <details>, open up to expandDepth', () => {
-    const { doc } = render('a:\n  b:\n    c:\n      d: 1\n', { expandDepth: 2 });
-    const open = [...doc.querySelectorAll('.view-tree details')].map((d) => d.open);
-    // root(0) open, a(1) open, b(2) closed, c(3) closed
-    assert.deepStrictEqual(open, [true, true, false, false]);
+    const { doc } = render('a:\n  b:\n    c:\n      d: 1\n', {
+      expandDepth: 2,
+    });
+    assert.deepStrictEqual(
+      [...doc.querySelectorAll('.view-tree details')].map((d) => d.open),
+      [true, true, false, false],
+    );
   });
 
   test('plain strings are unquoted, quoted strings keep their quotes', () => {
-    const { doc } = render("a: plain\nb: 'sq'\nc: \"dq\"\n");
+    const { doc } = render('a: plain\nb: \'sq\'\nc: "dq"\n');
     const txt = (p) => doc.querySelector(`[data-ptr="${p}"] .val`).textContent;
-    assert.deepStrictEqual(['/a', '/b', '/c'].map(txt), ['plain', "'sq'", '"dq"']);
+    assert.deepStrictEqual(['/a', '/b', '/c'].map(txt), [
+      'plain',
+      "'sq'",
+      '"dq"',
+    ]);
   });
 
   test('anchors and aliases render as linked chips', () => {
@@ -37,81 +57,66 @@ suite('engine/render', () => {
     assert.ok(doc.querySelector('[data-ptr="/base"] .chip.anchor'));
     const alias = doc.querySelector('[data-ptr="/use"] a.chip.alias');
     assert.strictEqual(alias.textContent, '*base');
-    const target = alias.dataset.target;
-    assert.ok(doc.getElementById(target), 'alias target id exists in DOM');
-    assert.strictEqual(doc.getElementById(target).dataset.ptr, '/base');
+    assert.strictEqual(
+      doc.getElementById(alias.dataset.target).dataset.ptr,
+      '/base',
+    );
   });
 
-  test('unresolved alias is flagged', () => {
+  test('an unresolved alias is flagged and listed as a problem', () => {
     const { doc } = render('a: *ghost\n');
     assert.ok(doc.querySelector('.chip.alias.bad'));
-    assert.ok(doc.querySelector('.issues .sev-error'));
+    assert.match(doc.querySelector('.issues').textContent, /1 problem/);
+    assert.match(
+      doc.querySelector('.issue .msg').textContent,
+      /Unresolved alias \*ghost/,
+    );
   });
 
-  test('list of flat records becomes a table; nested records do not', () => {
-    const t = render('items:\n  - {id: 1, name: a}\n  - {id: 2, name: b}\n').doc;
+  test('lists of flat records become tables; nested or single records do not', () => {
+    const t = render(
+      'items:\n  - {id: 1, name: a}\n  - {id: 2, name: b}\n',
+    ).doc;
     assert.strictEqual(t.querySelectorAll('table.grid tbody tr').length, 2);
-    assert.deepStrictEqual([...t.querySelectorAll('thead th')].map((h) => h.textContent), ['#', 'id', 'name']);
-    const n = render('items:\n  - {id: 1, sub: {x: 1}}\n  - {id: 2, sub: {x: 2}}\n').doc;
-    assert.strictEqual(n.querySelectorAll('table').length, 0);
-    const off = render('items:\n  - {id: 1}\n  - {id: 2}\n', { autoTables: false }).doc;
-    assert.strictEqual(off.querySelectorAll('table').length, 0);
-    const single = render('items:\n  - {id: 1}\n').doc;
-    assert.strictEqual(single.querySelectorAll('table').length, 0);
+    assert.deepStrictEqual(
+      [...t.querySelectorAll('thead th')].map((h) => h.textContent),
+      ['#', 'id', 'name'],
+    );
+    assert.deepStrictEqual(
+      [...t.querySelectorAll('tbody tr')].map((r) => r.dataset.line),
+      ['2', '3'],
+    );
+    assert.strictEqual(
+      render(
+        'items:\n  - {id: 1, sub: {x: 1}}\n  - {id: 2, sub: {x: 2}}\n',
+      ).doc.querySelectorAll('table').length,
+      0,
+    );
+    assert.strictEqual(
+      render('items:\n  - {id: 1}\n').doc.querySelectorAll('table').length,
+      0,
+    );
   });
 
-  test('table rows keep line numbers for scroll sync', () => {
-    const { doc } = render('items:\n  - {id: 1}\n  - {id: 2}\n');
-    assert.deepStrictEqual([...doc.querySelectorAll('tbody tr')].map((r) => r.dataset.line), ['2', '3']);
+  test('comments render above and after rows; the leading comment appears once', () => {
+    const { r } = render('# about foo\nfoo: 1 # trailing\n');
+    assert.ok(r.content.includes('trailing'));
+    assert.strictEqual((r.content.match(/about foo/g) || []).length, 1);
   });
 
-  test('sortKeys reorders display but keeps source line numbers', () => {
-    const { doc } = render('b: 1\na: 2\nc: 3\n', { sortKeys: 'asc' });
-    const rows = [...doc.querySelectorAll('.view-tree ul.children > li')];
-    assert.deepStrictEqual(rows.map((r) => r.dataset.ptr), ['/a', '/b', '/c']);
-    assert.deepStrictEqual(rows.map((r) => r.dataset.line), ['2', '1', '3']);
-    const desc = render('b: 1\na: 2\nc: 3\n', { sortKeys: 'desc' }).doc;
-    assert.deepStrictEqual([...desc.querySelectorAll('.view-tree ul.children > li')].map((r) => r.dataset.ptr), ['/c', '/b', '/a']);
+  test('multi-line strings render as blocks', () => {
+    const { doc } = render('script: |\n  line one\n  line two\n');
+    assert.match(
+      doc.querySelector('[data-ptr="/script"] pre.ml').textContent,
+      /line one\nline two/,
+    );
+    assert.strictEqual(
+      doc.querySelector('[data-ptr="/script"] .blockstyle').textContent,
+      '|',
+    );
   });
 
-  test('maskKeys hides values in the tree, JSON and resolved views', () => {
-    const { doc, r } = render('db:\n  user: bob\n  Password: hunter2\ntoken:\n  nested: s3cret\n', { maskKeys: ['pass', 'token'] });
-    assert.ok(!r.content.includes('hunter2'));
-    assert.ok(!r.content.includes('s3cret'));
-    assert.ok(doc.querySelector('[data-ptr="/db/Password"] .masked'));
-    assert.ok(doc.querySelector('[data-ptr="/token"] .masked'), 'container under masked key is masked as a whole');
-    assert.ok(r.content.includes('bob'));
-  });
-
-  test('JSON and resolved views expand anchors and merge keys', () => {
-    const { doc } = render('base: &b {a: 1}\nchild:\n  <<: *b\n  c: 2\n', { views: ['json', 'resolved'] });
-    const json = JSON.parse(doc.querySelector('.view-json pre').textContent);
-    assert.deepStrictEqual(json.child, { a: 1, c: 2 });
-    const resolved = doc.querySelector('.view-resolved pre').textContent;
-    assert.ok(!resolved.includes('*b') && !resolved.includes('&b'));
-    assert.match(resolved, /child:\n {2}a: 1\n {2}c: 2/);
-  });
-
-  test('comments render above and trailing, and can be turned off', () => {
-    const src = '# about foo\nfoo: 1 # trailing\n';
-    assert.ok(render(src).r.content.includes('trailing'));
-    const off = render(src, { showComments: false }).r.content;
-    assert.ok(!off.includes('trailing') && !off.includes('about foo'));
-  });
-
-  test('multi-line strings render as blocks; markdown only when enabled', () => {
-    const src = 'description: |\n  # Title\n  some **bold** text\nother: |\n  # Not md\n';
-    const off = render(src).doc;
-    assert.ok(off.querySelector('[data-ptr="/description"] pre.ml'));
-    const by = render(src, { markdown: 'byKey' }).doc;
-    assert.ok(by.querySelector('[data-ptr="/description"] .md h1'));
-    assert.ok(by.querySelector('[data-ptr="/description"] .md strong'));
-    assert.ok(by.querySelector('[data-ptr="/other"] pre.ml'), 'other key stays verbatim in byKey mode');
-    const all = render(src, { markdown: 'all' }).doc;
-    assert.ok(all.querySelector('[data-ptr="/other"] .md h1'));
-  });
-
-  test('multi-document files render one section per doc, later ones hidden', () => {
+  test('multi-document files render one section per document, later ones hidden', () => {
     const { doc } = render('a: 1\n---\nkind: Pod\nmetadata: {name: p}\n');
     const secs = [...doc.querySelectorAll('section.doc')];
     assert.strictEqual(secs.length, 2);
@@ -124,131 +129,366 @@ suite('engine/render', () => {
     assert.match(render('---\n---\na: 1\n').r.content, /Empty document/);
   });
 
-  test('outline lists top-level keys and anchors with usage counts', () => {
-    const { doc } = render('base: &base {a: 1}\nx: *base\ny: *base\n');
-    const names = [...doc.querySelectorAll('nav .ol-tree .name')].map((n) => n.textContent);
-    assert.deepStrictEqual(names, ['base', 'x', 'y']);
-    const anchor = doc.querySelector('nav .name.anchor');
-    assert.strictEqual(anchor.textContent, '&base');
-    assert.strictEqual(anchor.nextElementSibling.textContent, '2');
-  });
-
-  test('meta reports counts', () => {
-    const { r } = render('a: 1\n---\nb: [1\n');
-    assert.strictEqual(r.meta.docCount, 2);
+  test('syntax errors are listed with line and column', () => {
+    const { doc, r } = render('a: 1\nb: [1, 2\n');
     assert.ok(r.meta.errorCount > 0);
+    const li = doc.querySelector('li.issue.sev-error');
+    assert.ok(Number(li.dataset.line) >= 2 && Number(li.dataset.col) >= 1);
   });
 
-  test('views option renders only the requested views', () => {
-    const only = (views) => [...render('a: 1\n', { views }).doc.querySelectorAll('.view')].map((v) => v.className.replace('view view-', ''));
-    assert.deepStrictEqual(only(undefined), ['tree', 'document', 'json', 'resolved']);
+  test('the views option renders only the requested views', () => {
+    const only = (views) =>
+      [...render('a: 1\n', { views }).doc.querySelectorAll('.view')].map((v) =>
+        v.className.replace('view view-', ''),
+      );
+    assert.deepStrictEqual(only(undefined), ['document', 'tree']);
     assert.deepStrictEqual(only(['tree']), ['tree']);
-    assert.deepStrictEqual(only(['document', 'json']), ['document', 'json']);
+    assert.deepStrictEqual(only(['document']), ['document']);
   });
 
-  test('tree and document views never share element ids', () => {
-    const { doc } = render('a: 1\nb:\n  - {x: 1}\n  - {x: 2}\nmetadata:\n  k: v\n', { views: undefined });
+  test('the tree and document views never share element ids', () => {
+    const { doc } = render(
+      'a: 1\nb:\n  - {x: 1}\n  - {x: 2}\nmetadata:\n  k: v\n',
+      { views: undefined },
+    );
     const ids = [...doc.querySelectorAll('[id]')].map((e) => e.id);
-    assert.strictEqual(new Set(ids).size, ids.length, 'duplicate ids: ' + ids.filter((x, i) => ids.indexOf(x) !== i));
+    assert.strictEqual(
+      new Set(ids).size,
+      ids.length,
+      'duplicate ids: ' + ids.filter((x, i) => ids.indexOf(x) !== i),
+    );
   });
 
-  test('showTypeBadges and showLineNumbers toggle', () => {
-    const on = render('a: 1\n', { showTypeBadges: true }).doc;
-    assert.strictEqual(on.querySelector('[data-ptr="/a"] .badge').textContent, 'int');
-    const off = render('a: 1\n', { showLineNumbers: false }).doc;
-    assert.ok(!off.querySelector('.ln'));
+  test('URLs in strings are linkified once-escaped, only for whitelisted protocols', () => {
+    const { doc } = render(
+      'u: see http://ok.example/a?x=1&y=2. and ftp://nope.example\n',
+    );
+    const links = doc.querySelectorAll('[data-ptr="/u"] a.link');
+    assert.strictEqual(links.length, 1);
+    assert.strictEqual(
+      links[0].getAttribute('href'),
+      'http://ok.example/a?x=1&y=2',
+    );
   });
 });
 
-suite('engine/render — security', () => {
-  const evil = '<script>alert(1)</script>';
-  const src = [
-    `# ${evil}`,
-    `"${evil}": "${evil}" # ${evil}`,
-    `tagged: !<${evil}> v`,
-    `anchor: &an v`,
-    `link: "javascript:alert(1) http://ok.example/a?x=1&y=2"`,
-    `img: "<img src=x onerror=alert(1)>.png"`,
-    'md: |',
-    `  [click](javascript:alert(1)) <b onclick=alert(1)>hi</b> ![i](https://evil.example/p.png)`,
-  ].join('\n') + '\n';
+suite('render: inline images (PNG, SVG, data URIs)', () => {
+  const resolver = (p) => `vscode-resource://x/${p}`;
 
-  test('no raw markup from the document survives in any mode', () => {
-    for (const markdown of ['off', 'all']) {
-      const { r } = render(src, { markdown, imagePreview: 'all' });
-      const html = r.content + r.outline;
-      assert.ok(!/<script/i.test(html), `script tag leaked (${markdown})`);
-      assert.ok(!/<img[^>]*onerror/i.test(html), 'onerror attribute leaked');
-      // The payload must have reached the renderer (as escaped text), otherwise
-      // this test would pass vacuously.
-      assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'), 'payload was not rendered as escaped text');
-      assert.ok(!/<b onclick/i.test(html), 'raw html inside markdown leaked');
-      assert.ok(!/href="javascript:/i.test(html), 'javascript: link leaked');
+  test('a path to a local .png/.svg shows a thumbnail in the tree and a full image in the document', () => {
+    const { doc } = render('logo: img/a.png\nchart: img/b.svg\n', {
+      views: undefined,
+      resolveImage: resolver,
+    });
+    assert.deepStrictEqual(
+      [...doc.querySelectorAll('.view-tree img.thumb')].map((i) =>
+        i.getAttribute('src'),
+      ),
+      ['vscode-resource://x/img/a.png', 'vscode-resource://x/img/b.svg'],
+    );
+    const figs = [...doc.querySelectorAll('.view-document figure.img img.pic')];
+    assert.deepStrictEqual(
+      figs.map((i) => i.getAttribute('src')),
+      ['vscode-resource://x/img/a.png', 'vscode-resource://x/img/b.svg'],
+    );
+    assert.deepStrictEqual(
+      [...doc.querySelectorAll('.view-document figcaption')].map(
+        (c) => c.textContent,
+      ),
+      ['logo', 'chart'],
+    );
+  });
+
+  test('without a resolver there is nothing to load, so the value stays text', () => {
+    const { doc } = render('logo: img/a.png\n', { views: undefined });
+    assert.strictEqual(doc.querySelectorAll('img').length, 0);
+    assert.match(
+      doc.querySelector('.view-tree [data-ptr="/logo"]').textContent,
+      /img\/a\.png/,
+    );
+  });
+
+  test('remote images load only when allowRemoteImages is on; http:// never', () => {
+    const src = 'a: https://x.example/a.png\nb: http://x.example/b.png\n';
+    assert.strictEqual(
+      render(src, { views: undefined }).doc.querySelectorAll('img').length,
+      0,
+    );
+    const on = render(src, { views: undefined, allowRemoteImages: true }).doc;
+    assert.deepStrictEqual(
+      [...on.querySelectorAll('.view-document img')].map((i) =>
+        i.getAttribute('src'),
+      ),
+      ['https://x.example/a.png'],
+    );
+  });
+
+  test('a data: URI (PNG) is shown as an image, not as a wall of base64', () => {
+    const { doc } = render(`pic: data:image/png;base64,${PNG_B64}\n`, {
+      views: undefined,
+    });
+    assert.strictEqual(
+      doc
+        .querySelector('.view-tree [data-ptr="/pic"] img.thumb')
+        .getAttribute('src'),
+      `data:image/png;base64,${PNG_B64}`,
+    );
+    assert.ok(
+      !doc
+        .querySelector('.view-tree [data-ptr="/pic"]')
+        .textContent.includes(PNG_B64),
+      'base64 text is not printed',
+    );
+    assert.strictEqual(
+      doc
+        .querySelector('.view-document figure.img img.pic')
+        .getAttribute('src'),
+      `data:image/png;base64,${PNG_B64}`,
+    );
+  });
+
+  test('inline <svg> markup (even a block scalar) renders as an image', () => {
+    const { doc } = render(`logo: |\n  ${SVG}\n`, { views: undefined });
+    const src = doc
+      .querySelector('.view-document figure.img img.pic')
+      .getAttribute('src');
+    assert.match(src, /^data:image\/svg\+xml;base64,/);
+    assert.strictEqual(
+      Buffer.from(src.split(',')[1], 'base64').toString(),
+      SVG,
+    );
+    assert.ok(doc.querySelector('.view-tree [data-ptr="/logo"] img.thumb'));
+  });
+
+  test('a self-closing <svg … /> is a complete image too', () => {
+    const { doc } = render(
+      'x: <svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>\n',
+      { views: ['document'] },
+    );
+    assert.match(
+      doc.querySelector('figure.img img').getAttribute('src'),
+      /^data:image\/svg\+xml;base64,/,
+    );
+  });
+
+  test('hostile SVG is inert: it only ever reaches the page inside an <img> data URI', () => {
+    const evil =
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><image href="https://evil.example/x"/></svg>';
+    const { doc, r } = render(`x: |\n  ${evil}\n`, { views: undefined });
+    assert.strictEqual(
+      doc.querySelectorAll('script, svg, image').length,
+      0,
+      'no active markup in the page',
+    );
+    assert.ok(
+      !r.content.includes('evil.example') && !r.content.includes('alert(1)'),
+      'only base64 reaches the HTML',
+    );
+    assert.ok(doc.querySelector('img.pic'));
+  });
+
+  test('look-alikes are not treated as images', () => {
+    for (const v of [
+      'data:text/html;base64,PHNjcmlwdD4=',
+      'javascript:alert(1)',
+      '<svg>no end',
+      '<svg><rect/>',
+      '<div><svg></svg></div>',
+      'file:///etc/a.png',
+      '/etc/a.png',
+      'a b.png',
+    ]) {
+      const { doc } = render(`v: ${JSON.stringify(v)}\n`, {
+        views: undefined,
+        resolveImage: resolver,
+        allowRemoteImages: true,
+      });
+      assert.strictEqual(doc.querySelectorAll('img').length, 0, v);
     }
   });
 
-  test('parsed DOM contains no script elements or inline handlers', () => {
-    const { doc } = render(src, { markdown: 'all', imagePreview: 'all' });
+  test('Markdown images: local files and data URIs yes; remote and javascript: no', () => {
+    const text = `text: |\n  ![local](pics/a.png) ![data](data:image/png;base64,${PNG_B64}) ![remote](https://evil.example/p.png) ![js](javascript:alert(1))\n`;
+    const { doc } = render(text, {
+      views: ['document'],
+      resolveImage: resolver,
+    });
+    const srcs = [...doc.querySelectorAll('.md img')].map((i) =>
+      i.getAttribute('src'),
+    );
+    assert.deepStrictEqual(srcs, [
+      'vscode-resource://x/pics/a.png',
+      `data:image/png;base64,${PNG_B64}`,
+    ]);
+    assert.match(
+      doc.querySelector('.md').textContent,
+      /remote/,
+      'a blocked image degrades to its alt text',
+    );
+    assert.ok(
+      ![...doc.querySelectorAll('.md a, .md img')].some((e) =>
+        /javascript:/i.test(e.outerHTML),
+      ),
+    );
+    const allowed = render(text, {
+      views: ['document'],
+      resolveImage: resolver,
+      allowRemoteImages: true,
+    }).doc;
+    assert.ok(
+      [...allowed.querySelectorAll('.md img')].some(
+        (i) => i.getAttribute('src') === 'https://evil.example/p.png',
+      ),
+    );
+  });
+
+  test('images inside lists of items are shown too', () => {
+    const { doc } = render('shots:\n  - img/a.png\n  - img/b.png\n', {
+      views: ['document'],
+      resolveImage: resolver,
+    });
+    assert.strictEqual(doc.querySelectorAll('figure.img img').length, 2);
+  });
+});
+
+suite('render: document view', () => {
+  test('titles become headings; metadata collapses; text is Markdown', () => {
+    const { doc } = render(
+      '- id: req-1\n  type: requirement\n  metadata: {status: ok}\n  text: |\n    Use `code` and **bold**.\n',
+      { views: ['document'] },
+    );
+    assert.strictEqual(doc.querySelector('h2.dh').textContent, 'req-1');
+    const summary = doc.querySelector('details.meta-details > summary');
+    assert.strictEqual(summary.textContent, 'Requirement metadata');
+    assert.ok(!doc.querySelector('details.meta-details').open);
+    assert.strictEqual(doc.querySelector('.md code').textContent, 'code');
+    assert.ok(doc.querySelector('.md strong'));
+  });
+
+  test('titles and key roles are configurable', () => {
+    const d = render('- key: K1\n  body: hello `x`\n', {
+      views: ['document'],
+      documentTitleKeys: ['key'],
+      documentTextKeys: ['body'],
+    }).doc;
+    assert.strictEqual(d.querySelector('.dh').textContent, 'K1');
+    assert.ok(d.querySelector('.blk.text.md code'));
+  });
+
+  test('plain data still reads sensibly: fields, sub-sections, tables, lists', () => {
+    const d = render(
+      'name: svc\nreplicas: 3\nlabels: [a, b]\nports:\n  - {n: http, p: 80}\n  - {n: tls, p: 443}\nspec:\n  image: x\n',
+      { views: ['document'] },
+    ).doc;
+    assert.strictEqual(d.querySelector('.dh').textContent, 'svc');
+    assert.ok(
+      [...d.querySelectorAll('.fld')].some(
+        (f) =>
+          f.textContent.includes('replicas') && f.textContent.includes('3'),
+      ),
+    );
+    assert.strictEqual(d.querySelectorAll('.dl-list li').length, 2);
+    assert.strictEqual(d.querySelectorAll('table.grid tbody tr').length, 2);
+    assert.deepStrictEqual(
+      [...d.querySelectorAll('.dh.key')].map((h) => h.textContent),
+      ['labels', 'ports', 'spec'],
+    );
+  });
+
+  test('container keys (content:, items:) get no heading; flatten keys are configurable', () => {
+    const src = '- id: a\n  stuff:\n    - {id: b}\n    - {id: c}\n';
+    assert.ok(
+      ![
+        ...render(src, {
+          views: ['document'],
+          documentFlattenKeys: ['stuff'],
+        }).doc.querySelectorAll('.dh.key'),
+      ].some((x) => x.textContent === 'stuff'),
+    );
+    assert.ok(
+      [
+        ...render(src, {
+          views: ['document'],
+          documentFlattenKeys: [],
+        }).doc.querySelectorAll('.dh.key'),
+      ].some((x) => x.textContent === 'stuff'),
+    );
+  });
+
+  test('prose reflows: hard-wrapped lines are not forced into <br>', () => {
+    assert.strictEqual(
+      render('text: |\n  one\n  two\n', {
+        views: ['document'],
+      }).doc.querySelectorAll('.md br').length,
+      0,
+    );
+  });
+
+  test('a single unnamed document has no "Document 1" title; real labels are kept', () => {
+    assert.strictEqual(render('a: 1\n').doc.querySelector('.doc-title'), null);
+    assert.strictEqual(
+      render('kind: Pod\nname: p\n').doc.querySelector('.doc-title')
+        .textContent,
+      'Pod/p',
+    );
+    assert.strictEqual(
+      render('a: 1\n---\nb: 2\n').doc.querySelectorAll('.doc-title').length,
+      2,
+    );
+  });
+});
+
+suite('render: security', () => {
+  const evil = '<script>alert(1)</script>';
+  const src =
+    [
+      `# ${evil}`,
+      `"${evil}": "${evil}" # ${evil}`,
+      `tagged: !<${evil}> v`,
+      'anchor: &an v',
+      'link: "javascript:alert(1) http://ok.example/a?x=1&y=2"',
+      'md: |',
+      '  [click](javascript:alert(1)) <b onclick=alert(1)>hi</b> ![i](https://evil.example/p.png)',
+    ].join('\n') + '\n';
+
+  test('no raw markup from the file survives in any view', () => {
+    const { r, doc } = render(src, {
+      views: undefined,
+      allowRemoteImages: false,
+    });
+    assert.ok(!/<script/i.test(r.content), 'script tag leaked');
+    assert.ok(
+      !/<b onclick/i.test(r.content),
+      'raw html inside markdown leaked',
+    );
+    assert.ok(!/href="javascript:/i.test(r.content), 'javascript: link leaked');
+    assert.ok(
+      r.content.includes('&lt;script&gt;alert(1)&lt;/script&gt;'),
+      'payload must reach the renderer as escaped text',
+    );
     assert.strictEqual(doc.querySelectorAll('script').length, 0);
     for (const el of doc.querySelectorAll('*')) {
-      for (const a of el.attributes) {
-        assert.ok(!/^on/i.test(a.name), `inline handler ${a.name} on <${el.tagName}>`);
-      }
+      for (const a of el.attributes)
+        assert.ok(
+          !/^on/i.test(a.name),
+          `inline handler ${a.name} on <${el.tagName}>`,
+        );
     }
   });
 
-  test('markdown images are not rendered (no remote loads)', () => {
-    const { doc } = render('md: |\n  ![x](https://evil.example/p.png)\n', { markdown: 'all' });
-    assert.strictEqual(doc.querySelectorAll('.md img').length, 0);
+  test('markdown links outside the whitelist are not linked', () => {
+    const { doc } = render(
+      'md: |\n  [a](ftp://x.example) [b](https://ok.example)\n',
+      { views: ['document'] },
+    );
+    assert.deepStrictEqual(
+      [...doc.querySelectorAll('.md a')].map((a) => a.getAttribute('href')),
+      ['https://ok.example'],
+    );
   });
 
-  test('markdown links outside the whitelist are not linkified', () => {
-    const { doc } = render('md: |\n  [a](ftp://x.example) [b](https://ok.example)\n', { markdown: 'all', protocols: ['https://'] });
-    const hrefs = [...doc.querySelectorAll('.md a')].map((a) => a.getAttribute('href'));
-    assert.deepStrictEqual(hrefs, ['https://ok.example']);
-  });
-
-  test('URLs are linkified once-escaped and only for whitelisted protocols', () => {
-    const { doc } = render('u: see http://ok.example/a?x=1&y=2. and ftp://nope.example\n');
-    const a = doc.querySelector('[data-ptr="/u"] a.link');
-    assert.strictEqual(a.getAttribute('href'), 'http://ok.example/a?x=1&y=2');
-    assert.strictEqual(doc.querySelectorAll('[data-ptr="/u"] a.link').length, 1);
-  });
-
-  test('image thumbnails: remote only with imagePreview=all, local only via resolver', () => {
-    const src2 = 'r: https://x.example/a.png\nl: img/b.png\nh: http://x.example/c.png\nd: data:image/png;base64,AAA.png\n';
-    const off = render(src2, { imagePreview: 'off' }).doc;
-    assert.strictEqual(off.querySelectorAll('img').length, 0);
-    const local = render(src2, { imagePreview: 'local', resolveImage: (p) => `vscode-resource://x/${p}` }).doc;
-    assert.deepStrictEqual([...local.querySelectorAll('.view-tree img')].map((i) => i.getAttribute('src')), ['vscode-resource://x/img/b.png']);
-    const all = render(src2, { imagePreview: 'all', resolveImage: () => undefined }).doc;
-    assert.deepStrictEqual([...all.querySelectorAll('.view-tree img')].map((i) => i.getAttribute('src')), ['https://x.example/a.png']);
-  });
-
-  test('error messages and schema text are escaped', () => {
-    const { r } = render(`a: ${evil}\nb: *${'x<y'}\n`);
+  test('error text is escaped', () => {
+    const { r } = render(`a: ${evil}\nb: *x<y\n`);
     assert.ok(!/<script/i.test(r.content));
-  });
-});
-
-suite('engine/highlight', () => {
-  test('highlightJson escapes and tokenises', () => {
-    const h = E.highlightJson('{"a<b": "x&y", "n": 1.5, "t": true, "z": null}');
-    assert.ok(h.includes('<span class="t-key">&quot;a&lt;b&quot;</span>'));
-    assert.ok(h.includes('<span class="t-str">&quot;x&amp;y&quot;</span>'));
-    assert.ok(h.includes('<span class="t-num">1.5</span>'));
-    assert.ok(h.includes('<span class="t-bool">true</span>'));
-    assert.ok(h.includes('<span class="t-null">null</span>'));
-  });
-  test('highlightJson does not tokenise numbers inside strings', () => {
-    const h = E.highlightJson('{"a": "v 12 true"}');
-    assert.ok(!h.includes('t-num') && !h.includes('t-bool'));
-  });
-  test('highlightYaml keeps the text intact', () => {
-    const y = 'a:\n  - b: 1\n  - "q": |\n      x: not a key\n  # c\nz: ~\n';
-    const h = E.highlightYaml(y);
-    const dom = new JSDOM(`<pre>${h}</pre>`);
-    assert.strictEqual(dom.window.document.querySelector('pre').textContent, y);
-    assert.ok(!/t-key">x</.test(h), 'content of a block scalar is not highlighted as a key');
   });
 });

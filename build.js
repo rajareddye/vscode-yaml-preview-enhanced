@@ -1,9 +1,9 @@
 // esbuild driver.
-//   node build.js            one-off development build
-//   node build.js --watch    rebuild on change
-//   node build.js --production   minified build used for packaging
-const { context, build } = require('esbuild');
-const { existsSync, rmSync } = require('fs');
+//   node build.js               development build
+//   node build.js --watch       rebuild on change
+//   node build.js --production  minified build used for packaging
+const { context } = require('esbuild');
+const { rmSync } = require('fs');
 
 const watch = process.argv.includes('--watch');
 const production = process.argv.includes('--production');
@@ -19,9 +19,7 @@ const problemMatcher = {
           `> ${e.location?.file}:${e.location?.line}:${e.location?.column}: error: ${e.text}`,
         ),
       );
-      console.log(
-        result.errors.length ? '[build] failed' : '[build] finished',
-      );
+      console.log(result.errors.length ? '[build] failed' : '[build] finished');
     });
   },
 };
@@ -35,35 +33,21 @@ const shared = {
   plugins: [problemMatcher],
 };
 
-/** @type {{name: string, entry: string, options: import('esbuild').BuildOptions}[]} */
 const targets = [
   {
-    // Desktop extension host (Node 18, the floor for VS Code >= 1.82).
-    name: 'native',
+    // The extension itself (Node 18 is the floor for VS Code 1.82).
+    name: 'extension',
     entry: 'src/extension.ts',
     options: {
       platform: 'node',
       target: 'node18',
       format: 'cjs',
-      outfile: 'out/native/extension.js',
+      outfile: 'out/extension.js',
       external: ['vscode'],
     },
   },
   {
-    // Web extension host (vscode.dev, github.dev): no Node built-ins.
-    name: 'web',
-    entry: 'src/extension-web.ts',
-    options: {
-      platform: 'browser',
-      target: 'es2022',
-      format: 'cjs',
-      outfile: 'out/web/extension.js',
-      external: ['vscode'],
-      define: { global: 'globalThis' },
-    },
-  },
-  {
-    // Script that runs inside the preview webview (and in exported HTML).
+    // Script that runs inside the preview webview and in exported HTML.
     name: 'webview',
     entry: 'src/webview/preview.ts',
     options: {
@@ -74,7 +58,7 @@ const targets = [
     },
   },
   {
-    // The PlantUML runner has no `vscode` dependency, so it is tested directly.
+    // The PlantUML runner has no `vscode` dependency, so tests load it directly.
     name: 'plantuml-runner',
     entry: 'src/plantuml-runner.ts',
     options: {
@@ -82,28 +66,6 @@ const targets = [
       target: 'node18',
       format: 'cjs',
       outfile: 'out/plantuml-runner/index.js',
-    },
-  },
-  {
-    // Integration-test entry: exposes the wiring so tests can inject fakes.
-    name: 'host-test',
-    entry: 'src/test-entry.ts',
-    options: {
-      platform: 'node',
-      target: 'node18',
-      format: 'cjs',
-      outfile: 'out/host/index.js',
-      external: ['vscode'],
-    },
-  },
-  {
-    name: 'chrome-export',
-    entry: 'src/chrome-export.ts',
-    options: {
-      platform: 'node',
-      target: 'node18',
-      format: 'cjs',
-      outfile: 'out/chrome-export/index.js',
     },
   },
   {
@@ -123,12 +85,8 @@ async function main() {
   if (!watch) {
     rmSync('out', { recursive: true, force: true });
   }
-  const active = targets.filter((t) => existsSync(t.entry));
-  const skipped = targets.filter((t) => !existsSync(t.entry));
-  skipped.forEach((t) => console.log(`[build] skipping ${t.name} (no ${t.entry})`));
-
   const ctxs = await Promise.all(
-    active.map((t) =>
+    targets.map((t) =>
       context({ ...shared, entryPoints: [t.entry], ...t.options }),
     ),
   );

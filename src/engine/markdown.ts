@@ -14,6 +14,8 @@ const cache = new Map<string, MarkdownIt>();
 /** Per-render environment. `diagram` turns PlantUML source into HTML. */
 export interface MarkdownEnv {
   diagram?: (source: string) => string;
+  /** Turn an image reference into HTML (or '' to show only the alt text). */
+  image?: (src: string, alt: string) => string;
 }
 
 /**
@@ -37,7 +39,16 @@ export function renderMarkdown(
       typographer: opts.typographer,
       linkify: opts.linkify,
     });
-    md.disable('image');
+    // Images are rendered by the caller (`env.image`), which decides what may
+    // load: local files and data URIs, never arbitrary remote URLs by default.
+    md.renderer.rules.image = (tokens, idx, _o, e) => {
+      const t = tokens[idx];
+      const html = (e as MarkdownEnv | undefined)?.image?.(
+        t.attrGet('src') ?? '',
+        t.content,
+      );
+      return html ?? md!.utils.escapeHtml(t.content);
+    };
     if (opts.linkify) {
       md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
     }
@@ -45,6 +56,11 @@ export function renderMarkdown(
       const u = url.trim();
       if (/^#/.test(u) || !/^[a-z][a-z0-9+.-]*:/i.test(u)) {
         return true; // fragment / relative reference
+      }
+      // Embedded images (`![x](data:image/png;base64,…)`). As a *link* target
+      // this is inert: the host never opens anything outside the web protocols.
+      if (/^data:image\/(?:png|jpe?g|gif|webp|svg\+xml)[;,]/i.test(u)) {
+        return true;
       }
       return isAllowedUrl(u, opts.protocols);
     };
@@ -108,7 +124,12 @@ export function renderMarkdown(
           return true;
         }
         const token = state.push('plantuml', '', 0);
-        token.content = state.getLines(startLine, line + 1, state.blkIndent, false);
+        token.content = state.getLines(
+          startLine,
+          line + 1,
+          state.blkIndent,
+          false,
+        );
         token.map = [startLine, line + 1];
         state.line = line + 1;
         return true;

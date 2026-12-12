@@ -1,31 +1,26 @@
-import { toJsonText, toResolvedYaml } from './render';
-import { ParsedYaml, RenderOptions } from './types';
+import { splitPlantUml } from './plantuml';
+import { ParsedYaml } from './types';
 
-type View = Pick<RenderOptions, 'sortKeys' | 'maskKeys'>;
-
-/** Every document as JSON; a single document is emitted unwrapped. */
-export function exportJson(parsed: ParsedYaml, opts: View): string {
-  const docs = parsed.docs.filter((d) => d.json !== undefined);
-  if (docs.length === 0) {
-    throw new Error(
-      parsed.docs[0]?.resolveError ?? 'There is nothing to export.',
-    );
-  }
-  if (docs.length === 1) {
-    return toJsonText(docs[0].json, opts) + '\n';
-  }
-  return toJsonText(docs.map((d) => d.json), opts) + '\n';
+/** JSON with bigint support (JSON.stringify throws on bigint by default). */
+function jsonText(value: unknown): string {
+  return JSON.stringify(
+    value,
+    (_k, v) => (typeof v === 'bigint' ? v.toString() : v),
+    2,
+  );
 }
 
-/** Resolved YAML (anchors/merge keys expanded), documents joined by `---`. */
-export function exportResolvedYaml(parsed: ParsedYaml, opts: View): string {
+/** Every document as JSON; a single document is emitted unwrapped. */
+export function exportJson(parsed: ParsedYaml): string {
   const docs = parsed.docs.filter((d) => d.json !== undefined);
   if (docs.length === 0) {
     throw new Error(
       parsed.docs[0]?.resolveError ?? 'There is nothing to export.',
     );
   }
-  return docs.map((d) => toResolvedYaml(d.json, opts)).join('\n---\n') + '\n';
+  return (
+    jsonText(docs.length === 1 ? docs[0].json : docs.map((d) => d.json)) + '\n'
+  );
 }
 
 /* ------------------------------------------------------------------ */
@@ -39,7 +34,8 @@ const isObj = (v: unknown): v is Record<string, unknown> =>
   !(v instanceof Date) &&
   !(v instanceof Uint8Array);
 
-const isScalar = (v: unknown): boolean => v === null || !isObj(v) && !Array.isArray(v);
+const isScalar = (v: unknown): boolean => !isObj(v) && !Array.isArray(v);
+const multiline = (v: unknown) => typeof v === 'string' && v.includes('\n');
 
 function scalarText(v: unknown): string {
   if (v === null || v === undefined) {
@@ -66,17 +62,31 @@ function heading(level: number, text: string): string {
 }
 
 function fence(text: string, lang = ''): string {
-  const longest = Math.max(2, ...(text.match(/`+/g) ?? []).map((m) => m.length));
+  const longest = Math.max(
+    2,
+    ...(text.match(/`+/g) ?? []).map((m) => m.length),
+  );
   const f = '`'.repeat(longest + 1);
   return `${f}${lang}\n${text.replace(/\n$/, '')}\n${f}`;
+}
+
+/** Text keeps its Markdown; PlantUML blocks become ```plantuml fences. */
+function textBlock(text: string): string {
+  return splitPlantUml(text)
+    .map((s) =>
+      s.type === 'uml' ? fence(s.source, 'plantuml') : s.text.trim(),
+    )
+    .filter((s) => s !== '')
+    .join('\n\n');
 }
 
 function isTableRows(arr: unknown[]): arr is Record<string, unknown>[] {
   if (arr.length < 2 || !arr.every(isObj)) {
     return false;
   }
-  const rows = arr as Record<string, unknown>[];
-  return rows.every((r) => Object.keys(r).length > 0 && Object.values(r).every((v) => isScalar(v)));
+  return (arr as Record<string, unknown>[]).every(
+    (r) => Object.keys(r).length > 0 && Object.values(r).every(isScalar),
+  );
 }
 
 function renderValue(value: unknown, level: number, out: string[]): void {
@@ -89,15 +99,11 @@ function renderValue(value: unknown, level: number, out: string[]): void {
       }
     };
     for (const [k, v] of Object.entries(value)) {
-      if (isScalar(v) && !(typeof v === 'string' && v.includes('\n'))) {
+      if (isScalar(v) && !multiline(v)) {
         bullets.push(`- **${k}**: ${scalarText(v)}`);
         continue;
       }
       flush();
-      if (typeof v === 'string') {
-        out.push(heading(level, k), fence(v));
-        continue;
-      }
       out.push(heading(level, k));
       renderValue(v, level + 1, out);
     }
@@ -116,8 +122,7 @@ function renderValue(value: unknown, level: number, out: string[]): void {
           }
         }
       }
-      // One block: the caller joins blocks with blank lines, which would
-      // otherwise split the table into separate paragraphs.
+      // One block: the caller joins blocks with blank lines.
       out.push(
         [
           `| ${cols.join(' | ')} |`,
@@ -128,7 +133,7 @@ function renderValue(value: unknown, level: number, out: string[]): void {
           ),
         ].join('\n'),
       );
-    } else if (value.every((v) => isScalar(v) && !(typeof v === 'string' && v.includes('\n')))) {
+    } else if (value.every((v) => isScalar(v) && !multiline(v))) {
       out.push(value.map((v) => `- ${scalarText(v)}`).join('\n'));
     } else {
       value.forEach((v, i) => {
@@ -138,8 +143,8 @@ function renderValue(value: unknown, level: number, out: string[]): void {
     }
     return;
   }
-  if (typeof value === 'string' && value.includes('\n')) {
-    out.push(fence(value));
+  if (multiline(value)) {
+    out.push(textBlock(value as string));
   } else {
     out.push(scalarText(value));
   }
@@ -147,26 +152,23 @@ function renderValue(value: unknown, level: number, out: string[]): void {
 
 /**
  * Turn a YAML file into a readable Markdown report: mappings become headings
- * and bullet lists, lists of records become tables, multi-line strings become
- * fenced blocks.
+ * and bullet lists, lists of records become tables, text stays Markdown and
+ * PlantUML source becomes a ```plantuml fence.
  */
-export function exportMarkdown(
-  parsed: ParsedYaml,
-  opts: View & { title: string },
-): string {
-  const out: string[] = [heading(1, opts.title)];
-  const multi = parsed.docs.length > 1;
+export function exportMarkdown(parsed: ParsedYaml, title: string): string {
+  const out: string[] = [heading(1, title)];
+  const many = parsed.docs.length > 1;
   for (const doc of parsed.docs) {
-    if (multi) {
+    if (many) {
       out.push(heading(2, doc.label));
     }
     if (doc.json === undefined) {
-      out.push(`> ⚠️ ${doc.resolveError ?? 'This document could not be resolved.'}`);
+      out.push(
+        `> ⚠️ ${doc.resolveError ?? 'This document could not be resolved.'}`,
+      );
       continue;
     }
-    // Mask / sort through the same path as the other exports.
-    const value = JSON.parse(toJsonText(doc.json, opts));
-    renderValue(value, multi ? 3 : 2, out);
+    renderValue(JSON.parse(jsonText(doc.json)), many ? 3 : 2, out);
   }
   return out.join('\n\n') + '\n';
 }

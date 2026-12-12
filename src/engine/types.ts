@@ -2,8 +2,7 @@
  * Shared types for the YAML engine.
  *
  * Everything under `src/engine` is pure (no `vscode`, no Node built-ins) so it
- * can run in the desktop extension host, the web extension host, the webview
- * bundle and the unit tests alike.
+ * runs in the extension host, the webview bundle and the unit tests alike.
  */
 
 export type NodeType = 'map' | 'seq' | 'scalar' | 'alias';
@@ -18,29 +17,17 @@ export type ScalarKind =
   | 'binary'
   | 'merge';
 
-export type ScalarStyle =
-  | 'plain'
-  | 'single'
-  | 'double'
-  | 'literal'
-  | 'folded';
+export type ScalarStyle = 'plain' | 'single' | 'double' | 'literal' | 'folded';
 
-export type Severity = 'error' | 'warning' | 'info';
+export type Severity = 'error' | 'warning';
 
-/** A problem found while parsing (`yaml`) or validating (`schema`). */
+/** A problem found while parsing. Lines and columns are 1-based. */
 export interface Issue {
   severity: Severity;
   message: string;
-  /** 1-based. */
   line: number;
-  /** 1-based. */
   col: number;
-  endLine: number;
-  endCol: number;
   code?: string;
-  source: 'yaml' | 'schema';
-  /** JSON pointer of the offending node, when known. */
-  ptr?: string;
 }
 
 /** How a node is labelled inside its parent mapping. */
@@ -82,44 +69,26 @@ export interface YNode {
   index?: number;
   /** 1-based first source line of the row (the key's line for map values). */
   line: number;
-  /** 1-based column where the row starts. */
-  col: number;
-  endLine: number;
-  /** 1-based column just after the node's last character. */
-  endCol: number;
   anchor?: string;
   tag?: string;
-  /** Flow style (`{a: 1}` / `[1, 2]`). */
   flow?: boolean;
   commentBefore?: string;
   comment?: string;
   children?: YNode[];
   scalar?: ScalarInfo;
   alias?: AliasInfo;
-  issues?: Issue[];
-}
-
-export interface AnchorInfo {
-  name: string;
-  nid: number;
-  ptr: string;
-  line: number;
-  /** How many aliases point at this definition. */
-  usages: number;
 }
 
 export interface YDoc {
   index: number;
-  /** Human-readable label for tabs / outline. */
+  /** Human-readable label for the document tabs. */
   label: string;
   root: YNode | null;
   errors: Issue[];
   warnings: Issue[];
-  /** Schema violations (filled by {@link validateDocs}). */
-  schemaIssues: Issue[];
   directives: string[];
+  /** Comment lines before the first node of the document. */
   commentBefore?: string;
-  commentAfter?: string;
   startLine: number;
   endLine: number;
   /** Fully resolved JS value (anchors/merge keys expanded), if resolvable. */
@@ -127,7 +96,6 @@ export interface YDoc {
   /** Why `json` is unavailable (e.g. alias bomb, unresolved alias). */
   resolveError?: string;
   nodeCount: number;
-  anchors: AnchorInfo[];
 }
 
 export interface ParseOptions {
@@ -146,55 +114,22 @@ export const DEFAULT_PARSE_OPTIONS: ParseOptions = {
 
 export interface ParsedYaml {
   docs: YDoc[];
-  /** Total issues over all documents (errors + warnings + schema). */
   errorCount: number;
   warningCount: number;
   lineCount: number;
-  /** Raw text that was parsed. */
   text: string;
-  /** Schema reference discovered in the file's modeline, if any. */
-  schemaRef?: string;
-  /** Set once a schema has been applied (or failed to load). */
-  schema?: SchemaInfo;
 }
 
-export interface SchemaInfo {
-  /** Where the schema came from, for display (path or URL). */
-  source: string;
-  /** Present when the schema could not be loaded or compiled. */
-  error?: string;
-}
-
-export type SortKeys = 'none' | 'asc' | 'desc';
-export type ViewName = 'tree' | 'document' | 'json' | 'resolved';
-export type MarkdownMode = 'off' | 'byKey' | 'all';
-export type ImagePreviewMode = 'off' | 'local' | 'all';
+export type ViewName = 'document' | 'tree';
 
 export interface RenderOptions {
   /**
-   * Views to render. Defaults to all of them (static export). The live
-   * preview passes only the active view and re-renders when it changes, so a
-   * big file is not rendered four times over.
+   * Views to render. Defaults to both (static export). The live preview passes
+   * only the active view and re-renders when it changes.
    */
   views?: ViewName[];
+  /** Tree view: how many levels start expanded. */
   expandDepth: number;
-  showComments: boolean;
-  showLineNumbers: boolean;
-  showTypeBadges: boolean;
-  autoTables: boolean;
-  sortKeys: SortKeys;
-  /** Case-insensitive regular expressions (source strings). */
-  maskKeys: string[];
-  markdown: MarkdownMode;
-  markdownKeys: string[];
-  breakOnSingleNewLine: boolean;
-  enableTypographer: boolean;
-  enableLinkify: boolean;
-  /** e.g. `['http://', 'https://', 'mailto:']`. */
-  protocols: string[];
-  imagePreview: ImagePreviewMode;
-  /** Map a relative image path to something the webview can load. */
-  resolveImage?: (raw: string) => string | undefined;
   /** Render inline PlantUML (`@startuml … @enduml`, ```plantuml fences). */
   plantumlEnabled: boolean;
   /** Keys whose value *is* PlantUML source, even without `@startuml`. */
@@ -205,49 +140,26 @@ export interface RenderOptions {
   documentMetadataKeys: string[];
   /** Document view: keys whose string value is body text, shown without a label. */
   documentTextKeys: string[];
-  /**
-   * Document view: keys that only *contain* blocks (`content:`, `items:` …).
-   * Their children are shown directly, without a heading for the key itself.
-   */
+  /** Document view: keys that only contain other blocks (`content:`, `items:`). */
   documentFlattenKeys: string[];
+  /** Allow `https://` images (otherwise only local files and data URIs). */
+  allowRemoteImages: boolean;
+  /** Map a relative image path to something the webview can load. */
+  resolveImage?: (raw: string) => string | undefined;
 }
 
 export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
-  expandDepth: 4,
-  showComments: true,
-  showLineNumbers: true,
-  showTypeBadges: false,
-  autoTables: true,
-  sortKeys: 'none',
-  maskKeys: [],
-  markdown: 'off',
-  markdownKeys: [
-    'description',
-    'summary',
-    'notes',
-    'readme',
-    'body',
-    'details',
-    'text',
-    'content',
-    'message',
-    'help',
-    'doc',
-    'docs',
-    'documentation',
-    'about',
-  ],
-  // Block scalars are usually hard-wrapped at ~80 columns in the source, so
-  // prose should reflow (standard Markdown) rather than keep every break.
-  breakOnSingleNewLine: false,
-  enableTypographer: false,
-  enableLinkify: true,
-  protocols: ['http://', 'https://', 'mailto:', 'tel:'],
-  imagePreview: 'local',
+  expandDepth: 3,
   plantumlEnabled: true,
   plantumlKeys: ['plantuml', 'puml', 'uml'],
   documentTitleKeys: ['id', 'title', 'name', 'heading', 'label'],
-  documentMetadataKeys: ['metadata', 'meta', 'attributes', 'properties', 'info'],
+  documentMetadataKeys: [
+    'metadata',
+    'meta',
+    'attributes',
+    'properties',
+    'info',
+  ],
   documentTextKeys: [
     'text',
     'description',
@@ -271,4 +183,8 @@ export const DEFAULT_RENDER_OPTIONS: RenderOptions = {
     'elements',
     'entries',
   ],
+  allowRemoteImages: false,
 };
+
+/** Protocols that links in the preview may open. */
+export const LINK_PROTOCOLS = ['http://', 'https://', 'mailto:', 'tel:'];

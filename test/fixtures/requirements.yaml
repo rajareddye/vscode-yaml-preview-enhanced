@@ -1,37 +1,50 @@
 # Requirements document with inline PlantUML.
 # Open the YAML preview and pick the "Document" view (or set
 # yaml-preview-enhanced.defaultView to "document").
-- id: req:user-login
+- id: req:lum-package-manifest-path
   type: requirement
   metadata:
     status: approved
-    owner: web-team
-    tags: [auth, login]
+    owner: update-team
+    tags: [lum, manifest]
   text: |
-    A registered user shall be able to sign in with an e-mail address and a
-    password. After `maxAttempts` failed attempts the account is locked; see
-    `AuthService.login` for the full flow.
+    In case the Local Update Manager is configured for direct file access, the
+    Local Update Manager shall communicate the path by which the Local Update
+    Manager Client can access a Package Manifest via the parameter
+    `ModuleDescription.packageManifestURL` handed to the Local Update Manager
+    Client via `DiagLocalUpdateManagerClient.createDeviceUpdateSession`. The
+    parameter shall contain an absolute path to the Package Manifest file.
 
-- title: Sign-in flow
+- title: 6.2.3.1 23-Selection phase - Download metadata
+  type: section
+  metadata:
+    chapter: "6.2.3.1"
   content:
-    - title: Sign in with e-mail and password
+    - title: LUM 23-Selection phase - Download metadata
       type: diagram
       metadata:
         kind: sequence
+        k_matrix_version: "1.4"
       plantuml: |
         @startuml
-        title Sign-in
+        title 23-Selection Phase - Download metadata\n(K-Matrix k_matrix_version)
         autonumber
-        actor User
-        participant "Web App" as App
-        participant "Auth Service" as Auth
-        User -> App: submit(email, password)
-        App -> Auth: login(email, password)
-        alt valid credentials
-          Auth --> App: session token
-          App --> User: show dashboard
-        else invalid credentials
-          Auth --> App: error
-          App --> User: show error message
+        participant "Package Source" as PS
+        participant "Update Service" as US
+        participant "Local Update Manager" as LUM
+        note over PS, LUM: Download UpdateOrderFile
+        alt downloadSource.resolveURL == true
+          LUM -> US: resolveUpdateURLRequest(updateOrderLink,\nfileType.manifestFile,\nupdateURLRequestID)
+          US --> LUM: updateURLResponse(updateURLRequestID, urlInfo[], error)
+          LUM -> LUM: sanitizeURLs(urlInfo[].url)
+        end
+        loop until success, out of retries or HTTP status for permanent error
+          LUM -> PS: HTTP::HEAD( UpdateOrder URL )
+          alt no connection || HTTP status for temporary error || connection lost
+            PS --> LUM: HTTP::HEAD -> x
+          else success
+            PS --> LUM: HTTP::HEAD -> ( HTTP::HEAD response with Content-Length header )
+            LUM -> LUM: validateUpdateOrderFileSize()
+          end
         end
         @enduml

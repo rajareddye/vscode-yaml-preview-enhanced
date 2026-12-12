@@ -81,8 +81,7 @@ export function linkify(text: string, protocols: string[]): string {
 const IMAGE_EXT = /\.(?:png|jpe?g|gif|svg|webp|bmp|ico|avif)(?:[?#].*)?$/i;
 
 export type ImageRef =
-  | { kind: 'remote'; url: string }
-  | { kind: 'local'; path: string };
+  { kind: 'remote'; url: string } | { kind: 'local'; path: string };
 
 /** Does a (single-line) string value look like a reference to an image? */
 export function classifyImageRef(value: string): ImageRef | undefined {
@@ -95,7 +94,11 @@ export function classifyImageRef(value: string): ImageRef | undefined {
   }
   // Anything else with a scheme (http:, data:, file:, javascript:) or a
   // protocol-relative / absolute path is not a workspace-relative image.
-  if (/^[a-z][a-z0-9+.-]*:/i.test(v) || v.startsWith('//') || v.startsWith('/')) {
+  if (
+    /^[a-z][a-z0-9+.-]*:/i.test(v) ||
+    v.startsWith('//') ||
+    v.startsWith('/')
+  ) {
     return undefined;
   }
   return { kind: 'local', path: v };

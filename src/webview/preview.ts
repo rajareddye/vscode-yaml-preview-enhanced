@@ -1,31 +1,22 @@
 /**
  * Client script for the preview webview and for standalone HTML exports.
  *
- * The same code runs in both places: inside VS Code it talks to the extension
- * host through `acquireVsCodeApi()`; in an exported file there is no host, so
- * the actions that need one (reveal in editor, host-side copy) fall back to
- * browser behaviour or are hidden.
+ * The same code runs in both places. Inside VS Code it talks to the extension
+ * host through `acquireVsCodeApi()`. In an exported file there is no host, so
+ * the actions that need one (show line in editor, save diagram) do nothing.
  */
-import { toDotPath, toJsonPath } from '../engine/pointer';
 
-type View = 'tree' | 'document' | 'json' | 'resolved';
+type View = 'document' | 'tree';
 
 interface Cfg {
   host: boolean;
   view: View;
-  scrollSync: boolean;
-  zen: boolean;
-  contextMenu: boolean;
-  vscodeMenu: boolean;
-  lightbox: boolean;
-  sortKeys: string;
+  /** hash → inner HTML of a finished diagram (standalone export). */
   diagrams: Record<string, string>;
 }
 
 interface VsApi {
   postMessage(message: unknown): void;
-  getState(): unknown;
-  setState(state: unknown): void;
 }
 declare function acquireVsCodeApi(): VsApi;
 
@@ -45,33 +36,22 @@ const $$ = <T extends HTMLElement = HTMLElement>(
 ): T[] => Array.from(root.querySelectorAll<T>(sel));
 
 const main = $('#content') as HTMLElement;
-const outline = $('#outline') as HTMLElement;
 const searchInput = $('#search') as HTMLInputElement;
 const matchCount = $('#matchcount') as HTMLElement;
 
 const state = {
-  view: (document.body.dataset.view as View) || cfg.view || 'tree',
+  view: (document.body.dataset.view as View) || cfg.view || 'document',
   doc: 0,
-  /** Expand/collapse choices the user made, keyed by node, kept across updates. */
+  /** Expand/collapse choices the user made, kept across live updates. */
   userOpen: new Map<string, boolean>(),
   diagrams: new Map<string, string>(Object.entries(cfg.diagrams ?? {})),
-  ignoreScrollUntil: 0,
   query: '',
   hits: [] as HTMLElement[],
   cur: -1,
   pendingNav: undefined as string | undefined,
-  lines: [] as Array<{ line: number; el: HTMLElement }>,
 };
 
 const post = (message: Record<string, unknown>) => api?.postMessage(message);
-const attr = (s: string) => s.replace(/["\\]/g, '\\$&');
-
-function persist() {
-  api?.setState({
-    zen: document.body.classList.contains('zen'),
-    outline: !document.body.classList.contains('no-outline'),
-  });
-}
 
 /* ------------------------------------------------------------------ */
 /* Views & documents                                                   */
@@ -81,19 +61,22 @@ function activeDoc(): HTMLElement | null {
   return $('section.doc:not([hidden])') ?? $('section.doc');
 }
 
-/** Root element of the visible view in the visible document. */
 function activeRoot(): HTMLElement | null {
   return $(`.view-${state.view}`, activeDoc() ?? document);
+}
+
+function markTabs() {
+  for (const b of $$('button[data-view]')) {
+    b.setAttribute('aria-selected', String(b.dataset.view === state.view));
+  }
 }
 
 function setView(v: View) {
   state.view = v;
   document.body.dataset.view = v;
-  for (const b of $$('button[data-view]')) {
-    b.setAttribute('aria-selected', String(b.dataset.view === v));
-  }
+  markTabs();
   if (!$(`.view-${v}`)) {
-    // Live preview renders only the active view; ask the host for this one.
+    // The live preview renders only the active view: ask the host for this one.
     if (api) {
       document.body.classList.add('loading');
       post({ command: 'setView', view: v });
@@ -103,17 +86,12 @@ function setView(v: View) {
   afterContentChange();
 }
 
-function docs(): HTMLElement[] {
-  return $$('section.doc');
-}
+const docs = () => $$('section.doc');
 
 function setDoc(i: number) {
   state.doc = i;
   docs().forEach((d) => {
     d.hidden = Number(d.dataset.doc) !== i;
-  });
-  $$('.ol-doc').forEach((o) => {
-    o.hidden = Number(o.dataset.doc) !== i;
   });
   $$('#doctabs button').forEach((b, idx) =>
     b.setAttribute('aria-selected', String(idx === i)),
@@ -149,10 +127,9 @@ function buildDocTabs() {
 function openKey(el: HTMLElement): string | undefined {
   const owner = el.closest<HTMLElement>('[data-ptr]');
   const doc = el.closest<HTMLElement>('section.doc');
-  if (!owner || !doc) {
-    return undefined;
-  }
-  return `${doc.dataset.doc}|${el.classList.contains('meta-details') ? 'm' : 't'}|${owner.dataset.ptr}`;
+  return owner && doc
+    ? `${doc.dataset.doc}|${el.classList.contains('meta-details') ? 'm' : 't'}|${owner.dataset.ptr}`
+    : undefined;
 }
 
 /** Set `open` without recording it as a user choice. */
@@ -207,12 +184,9 @@ function depthOf(el: HTMLElement): number {
 function setLevel(n: number) {
   state.userOpen.clear();
   const root = activeRoot();
-  if (!root) {
-    return;
-  }
   for (const d of $$<HTMLDetailsElement>(
     'details:not(.issues):not(.uml-src)',
-    root,
+    root ?? main,
   )) {
     setOpen(d, depthOf(d) < n);
   }
@@ -242,10 +216,9 @@ function clearHits() {
 
 /** Text that belongs to a unit itself, excluding nested units. */
 function ownNodes(unit: HTMLElement): HTMLElement[] {
-  if (unit.matches('li.node')) {
-    return $$(':scope > .row, :scope > .block', unit);
-  }
-  return [unit];
+  return unit.matches('li.node')
+    ? $$(':scope > .row, :scope > .block', unit)
+    : [unit];
 }
 
 function ownText(unit: HTMLElement, tree: boolean): string {
@@ -259,8 +232,9 @@ function ownText(unit: HTMLElement, tree: boolean): string {
 }
 
 function highlightRanges(roots: HTMLElement[], q: string) {
-  const H = (window as unknown as { Highlight?: new (...r: Range[]) => unknown })
-    .Highlight;
+  const H = (
+    window as unknown as { Highlight?: new (...r: Range[]) => unknown }
+  ).Highlight;
   const registry = highlightRegistry();
   if (!H || !registry) {
     return;
@@ -268,7 +242,11 @@ function highlightRanges(roots: HTMLElement[], q: string) {
   const ranges: Range[] = [];
   for (const root of roots) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n && ranges.length < 2000; n = walker.nextNode()) {
+    for (
+      let n = walker.nextNode();
+      n && ranges.length < 2000;
+      n = walker.nextNode()
+    ) {
       const text = (n.nodeValue ?? '').toLowerCase();
       for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + q.length)) {
         const r = document.createRange();
@@ -290,18 +268,6 @@ function runSearch() {
   if (!root || !q) {
     return;
   }
-
-  if (state.view === 'json' || state.view === 'resolved') {
-    const text = (root.textContent ?? '').toLowerCase();
-    let n = 0;
-    for (let i = text.indexOf(q); i >= 0; i = text.indexOf(q, i + q.length)) {
-      n++;
-    }
-    matchCount.textContent = n ? `${n} match${n === 1 ? '' : 'es'}` : 'none';
-    highlightRanges([root], q);
-    return;
-  }
-
   const tree = state.view === 'tree';
   const units = $$(tree ? 'li.node, tr[data-ptr]' : '[data-ptr]', root);
   const keep = new Set<HTMLElement>();
@@ -381,10 +347,6 @@ function reveal(el: HTMLElement) {
   el.classList.add('flash');
 }
 
-function findByPtr(ptr: string): HTMLElement | null {
-  return $(`[data-ptr="${attr(ptr)}"]`, activeRoot() ?? document);
-}
-
 /** Jump to a tree node by element id (alias targets always live in the tree). */
 function go(id: string) {
   let el = document.getElementById(id);
@@ -403,14 +365,12 @@ function go(id: string) {
 }
 
 function afterContentChange() {
-  indexLines();
   if (state.query) {
     runSearch();
   }
   if (state.pendingNav) {
-    const id = state.pendingNav;
+    const el = document.getElementById(state.pendingNav);
     state.pendingNav = undefined;
-    const el = document.getElementById(id);
     if (el) {
       reveal(el);
     }
@@ -418,105 +378,7 @@ function afterContentChange() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Scroll sync (editor ⇄ preview)                                      */
-/* ------------------------------------------------------------------ */
-
-const headerH = () =>
-  document.body.classList.contains('zen')
-    ? 0
-    : ($('#toolbar')?.offsetHeight ?? 0);
-
-function indexLines() {
-  const root = activeRoot();
-  state.lines = root
-    ? $$('[data-line]', root)
-        .map((el) => ({ line: Number(el.dataset.line), el }))
-        .filter((x) => x.line > 0)
-        .sort((a, b) => a.line - b.line)
-    : [];
-}
-
-/** The last *visible* element whose source line is ≤ `line`. */
-function elementForLine(line: number): HTMLElement | null {
-  const a = state.lines;
-  let lo = 0;
-  let hi = a.length - 1;
-  let best = -1;
-  while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
-    if (a[mid].line <= line) {
-      best = mid;
-      lo = mid + 1;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  for (let i = best; i >= 0; i--) {
-    // Rows that share a start line are in document order (outer → inner), so
-    // the last visible one is the most specific.
-    if (a[i].el.getClientRects().length > 0) {
-      return a[i].el;
-    }
-  }
-  return a.find((x) => x.el.getClientRects().length > 0)?.el ?? null;
-}
-
-function setActive(el: HTMLElement | null) {
-  for (const a of $$('.active', main)) {
-    a.classList.remove('active');
-  }
-  el?.classList.add('active');
-}
-
-function onRevealLine(line: number, mode: 'cursor' | 'scroll') {
-  if (mode === 'scroll' && !cfg.scrollSync) {
-    return;
-  }
-  const el = elementForLine(line);
-  if (!el) {
-    return;
-  }
-  state.ignoreScrollUntil = Date.now() + 450;
-  const rect = el.getBoundingClientRect();
-  if (mode === 'cursor') {
-    setActive(el.closest<HTMLElement>('li.node, tr, .blk, h2, h3, h4, h5, h6') ?? el);
-    if (rect.top < headerH() + 8 || rect.bottom > window.innerHeight - 8) {
-      el.scrollIntoView({ block: 'center' });
-    }
-  } else {
-    window.scrollTo({ top: rect.top + window.scrollY - headerH() - 6 });
-  }
-}
-
-let scrollTimer: ReturnType<typeof setTimeout> | undefined;
-window.addEventListener(
-  'scroll',
-  () => {
-    if (
-      !api ||
-      !cfg.scrollSync ||
-      cfg.sortKeys !== 'none' ||
-      Date.now() < state.ignoreScrollUntil
-    ) {
-      return;
-    }
-    clearTimeout(scrollTimer);
-    scrollTimer = setTimeout(() => {
-      const x = main.getBoundingClientRect().left + 48;
-      const el = document
-        .elementFromPoint(x, headerH() + 10)
-        ?.closest<HTMLElement>('[data-line]');
-      const line = window.scrollY <= 2 ? 1 : Number(el?.dataset.line);
-      if (line > 0) {
-        post({ command: 'scrollLine', line });
-      }
-    }, 90);
-  },
-  { passive: true },
-);
-
-/* ------------------------------------------------------------------ */
-/* Diagrams                                                            */
+/* Diagrams & lightbox                                                 */
 /* ------------------------------------------------------------------ */
 
 function fillDiagrams() {
@@ -536,10 +398,6 @@ function markAllPending() {
   }
 }
 
-/* ------------------------------------------------------------------ */
-/* Lightbox & context menu                                             */
-/* ------------------------------------------------------------------ */
-
 function closeLightbox() {
   $('#lightbox')?.remove();
 }
@@ -558,128 +416,12 @@ function openLightbox(src: string) {
   document.body.appendChild(box);
 }
 
-function closeMenu() {
-  $('#ctxmenu')?.remove();
-}
-
-function copy(text: string) {
-  if (api) {
-    post({ command: 'copy', text });
-    return;
-  }
-  if (navigator.clipboard) {
-    void navigator.clipboard.writeText(text);
-    return;
-  }
-  const t = document.createElement('textarea');
-  t.value = text;
-  document.body.appendChild(t);
-  t.select();
-  document.execCommand('copy');
-  t.remove();
-}
-
-interface MenuItem {
-  label: string;
-  run: () => void;
-}
-
-function showMenu(x: number, y: number, items: Array<MenuItem | '-'>) {
-  closeMenu();
-  const m = document.createElement('div');
-  m.id = 'ctxmenu';
-  if (cfg.vscodeMenu) {
-    m.classList.add('vscode-theme');
-  }
-  for (const it of items) {
-    if (it === '-') {
-      m.appendChild(document.createElement('hr'));
-      continue;
-    }
-    const b = document.createElement('button');
-    b.textContent = it.label;
-    b.addEventListener('click', () => {
-      closeMenu();
-      it.run();
-    });
-    m.appendChild(b);
-  }
-  document.body.appendChild(m);
-  const r = m.getBoundingClientRect();
-  m.style.left = `${Math.max(4, Math.min(x, window.innerWidth - r.width - 6))}px`;
-  m.style.top = `${Math.max(4, Math.min(y, window.innerHeight - r.height - 6))}px`;
-}
-
-document.addEventListener('contextmenu', (e) => {
-  if (!cfg.contextMenu) {
-    return;
-  }
-  const t = e.target as HTMLElement;
-  if (t.closest('input, select, textarea, #toolbar')) {
-    return;
-  }
-  const items: Array<MenuItem | '-'> = [];
-  const fig = t.closest<HTMLElement>('figure.uml[data-uml]');
-  const owner = t.closest<HTMLElement>('[data-ptr]');
-  const docIdx = Number(t.closest<HTMLElement>('section.doc')?.dataset.doc ?? 0);
-
-  if (fig && !fig.classList.contains('pending')) {
-    const hash = fig.dataset.uml;
-    const img = $<HTMLImageElement>('img.uml-img', fig);
-    if (img) {
-      items.push({ label: 'Enlarge diagram', run: () => openLightbox(img.src) });
-    }
-    if (api) {
-      items.push(
-        { label: 'Copy PlantUML source', run: () => post({ command: 'copyDiagramSource', hash }) },
-        { label: 'Save diagram as SVG…', run: () => post({ command: 'saveDiagram', hash }) },
-      );
-    }
-    items.push('-');
-  }
-  if (owner && owner.dataset.ptr !== undefined) {
-    const ptr = owner.dataset.ptr;
-    items.push(
-      { label: 'Copy path', run: () => copy(toDotPath(ptr)) },
-      { label: 'Copy JSONPath', run: () => copy(toJsonPath(ptr)) },
-      { label: 'Copy JSON pointer', run: () => copy(ptr || '/') },
-    );
-    if (api) {
-      items.push(
-        { label: 'Copy value as JSON', run: () => post({ command: 'copyValue', doc: docIdx, ptr, format: 'json' }) },
-        { label: 'Copy value as YAML', run: () => post({ command: 'copyValue', doc: docIdx, ptr, format: 'yaml' }) },
-        '-',
-        { label: 'Reveal in editor', run: () => post({ command: 'revealLine', line: Number(owner.dataset.line) }) },
-      );
-    }
-    const details = owner.querySelector<HTMLDetailsElement>(':scope > details');
-    if (details) {
-      items.push(
-        '-',
-        { label: 'Expand children', run: () => $$<HTMLDetailsElement>('details', owner).forEach((d) => setOpen(d, true)) },
-        { label: 'Collapse children', run: () => $$<HTMLDetailsElement>('details', owner).forEach((d) => d !== details && setOpen(d, false)) },
-      );
-    }
-  }
-  if (api) {
-    items.push('-', { label: 'Export…', run: () => post({ command: 'export' }) });
-  }
-  if (items.length === 0) {
-    return;
-  }
-  e.preventDefault();
-  showMenu(e.clientX, e.clientY, items);
-});
-
 /* ------------------------------------------------------------------ */
 /* Clicks & keys                                                       */
 /* ------------------------------------------------------------------ */
 
 document.addEventListener('click', (e) => {
   const t = e.target as HTMLElement;
-  if (!t.closest('#ctxmenu')) {
-    closeMenu();
-  }
 
   // Note: <body> has a data-view attribute too, so match the tab buttons only.
   const view = t.closest<HTMLElement>('button[data-view]');
@@ -688,52 +430,38 @@ document.addEventListener('click', (e) => {
     return;
   }
   const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
-  if (act === 'expand') {
-    expandAll();
-    return;
-  }
-  if (act === 'collapse') {
-    collapseAll();
-    return;
-  }
-  if (act === 'next' || act === 'prev') {
-    stepHit(act === 'next' ? 1 : -1);
-    return;
-  }
-  if (act === 'issues') {
-    $('details.issues', activeDoc() ?? document)?.scrollIntoView({ block: 'start' });
-    return;
-  }
-  const opt = t.closest<HTMLElement>('[data-opt]')?.dataset.opt;
-  if (opt) {
-    post({ command: 'toggleOption', name: opt });
-    return;
+  switch (act) {
+    case 'expand':
+      return expandAll();
+    case 'collapse':
+      return collapseAll();
+    case 'next':
+    case 'prev':
+      return stepHit(act === 'next' ? 1 : -1);
+    case 'issues':
+      return $('details.issues', activeDoc() ?? document)?.scrollIntoView({
+        block: 'start',
+      });
+    case 'copy-src':
+    case 'save-diagram': {
+      const hash = t.closest<HTMLElement>('figure.uml')?.dataset.uml;
+      post({
+        command: act === 'copy-src' ? 'copyDiagramSource' : 'saveDiagram',
+        hash,
+      });
+      return;
+    }
   }
 
   const issue = t.closest<HTMLElement>('li.issue[data-line]');
   if (issue) {
-    post({ command: 'revealLine', line: Number(issue.dataset.line), col: Number(issue.dataset.col) });
-    const ptr = issue.dataset.ptr;
-    const target = ptr !== undefined ? findByPtr(ptr) : null;
-    if (target) {
-      reveal(target);
-    }
+    post({
+      command: 'revealLine',
+      line: Number(issue.dataset.line),
+      col: Number(issue.dataset.col),
+    });
     return;
   }
-
-  const outlineLink = t.closest<HTMLElement>('#outline a[data-target]');
-  if (outlineLink) {
-    e.preventDefault();
-    const ptr = outlineLink.dataset.ptr;
-    const target = ptr !== undefined ? findByPtr(ptr) : null;
-    if (target) {
-      reveal(target);
-    } else {
-      go(outlineLink.dataset.target as string);
-    }
-    return;
-  }
-
   const ln = t.closest<HTMLElement>('.ln[data-line]');
   if (ln) {
     post({ command: 'revealLine', line: Number(ln.dataset.line) });
@@ -745,13 +473,6 @@ document.addEventListener('click', (e) => {
     if (a.classList.contains('alias') && a.dataset.target) {
       e.preventDefault();
       go(a.dataset.target);
-      return;
-    }
-    if (a.classList.contains('thumb')) {
-      e.preventDefault();
-      if (cfg.lightbox && a.dataset.full) {
-        openLightbox(a.dataset.full);
-      }
       return;
     }
     const href = a.dataset.href ?? a.getAttribute('href');
@@ -768,30 +489,23 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  if (cfg.lightbox && t.classList.contains('uml-img')) {
-    openLightbox((t as HTMLImageElement).src);
+  if (t instanceof HTMLImageElement && /\b(pic|uml-img)\b/.test(t.className)) {
+    openLightbox(t.src);
   }
 });
 
 document.addEventListener('dblclick', (e) => {
-  const el = (e.target as HTMLElement).closest<HTMLElement>('[data-line]');
-  if (el && !(e.target as HTMLElement).closest('a, input, #toolbar, #outline')) {
+  const t = e.target as HTMLElement;
+  const el = t.closest<HTMLElement>('[data-line]');
+  if (el && !t.closest('a, input, button, #toolbar, li.issue')) {
     post({ command: 'revealLine', line: Number(el.dataset.line) });
   }
 });
 
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
 searchInput.addEventListener('input', () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(runSearch, 120);
-});
-let searchTimer: ReturnType<typeof setTimeout> | undefined;
-
-$('#level')?.addEventListener('change', (e) => {
-  const sel = e.target as HTMLSelectElement;
-  if (sel.value) {
-    setLevel(Number(sel.value));
-    sel.value = '';
-  }
 });
 
 window.addEventListener('keydown', (e) => {
@@ -799,7 +513,6 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (e.key === 'Escape') {
-    closeMenu();
     closeLightbox();
     if (document.activeElement === searchInput) {
       searchInput.blur();
@@ -838,27 +551,6 @@ window.addEventListener('keydown', (e) => {
     case 'N':
       stepHit(-1);
       break;
-    case 'z':
-      if (cfg.zen) {
-        document.body.classList.toggle('zen');
-        persist();
-        indexLines();
-      }
-      break;
-    default:
-      if (/^[1-9]$/.test(e.key)) {
-        setLevel(Number(e.key));
-      }
-  }
-});
-
-window.addEventListener('blur', closeMenu);
-window.addEventListener('resize', () => {
-  document.documentElement.style.setProperty('--toolbar-h', `${headerH()}px`);
-});
-window.addEventListener('beforeprint', () => {
-  for (const d of $$<HTMLDetailsElement>('details')) {
-    d.open = true;
   }
 });
 
@@ -866,50 +558,16 @@ window.addEventListener('beforeprint', () => {
 /* Messages from the extension host                                    */
 /* ------------------------------------------------------------------ */
 
-interface Toggles {
-  autoTables: boolean;
-  showComments: boolean;
-  sortKeys: string;
-  markdown: string;
-}
-
-function updateToggles(t: Toggles) {
-  const set = (name: string, on: boolean, label?: string) => {
-    const b = $(`[data-opt="${name}"]`);
-    if (b) {
-      b.classList.toggle('on', on);
-      if (label !== undefined) {
-        b.textContent = label;
-      }
-    }
-  };
-  set('autoTables', t.autoTables);
-  set('showComments', t.showComments);
-  set(
-    'sortKeys',
-    t.sortKeys !== 'none',
-    `Sort${t.sortKeys === 'asc' ? ' A→Z' : t.sortKeys === 'desc' ? ' Z→A' : ''}`,
-  );
-  set('markdown', t.markdown !== 'off', `MD: ${t.markdown}`);
-}
-
 interface UpdateMessage {
   command: 'update';
   content: string;
-  outline: string;
   status: string;
   view?: View;
-  toggles?: Toggles;
-  config?: Partial<Cfg>;
 }
 
 function applyUpdate(m: UpdateMessage) {
   const keepY = window.scrollY;
-  if (m.config) {
-    Object.assign(cfg, m.config);
-  }
   main.innerHTML = m.content;
-  outline.innerHTML = m.outline;
   const status = $('#status');
   if (status) {
     status.innerHTML = m.status;
@@ -917,12 +575,7 @@ function applyUpdate(m: UpdateMessage) {
   if (m.view) {
     state.view = m.view;
     document.body.dataset.view = m.view;
-    for (const b of $$('button[data-view]')) {
-      b.setAttribute('aria-selected', String(b.dataset.view === m.view));
-    }
-  }
-  if (m.toggles) {
-    updateToggles(m.toggles);
+    markTabs();
   }
   buildDocTabs();
   setDoc(Math.min(state.doc, Math.max(0, docs().length - 1)));
@@ -950,22 +603,6 @@ window.addEventListener('message', (ev: MessageEvent) => {
     case 'setView':
       setView(m.view as View);
       break;
-    case 'expandAll':
-      expandAll();
-      break;
-    case 'collapseAll':
-      collapseAll();
-      break;
-    case 'focusSearch':
-      searchInput.focus();
-      searchInput.select();
-      break;
-    case 'revealLine':
-      onRevealLine(Number(m.line), (m.mode as 'cursor' | 'scroll') ?? 'cursor');
-      break;
-    case 'config':
-      Object.assign(cfg, m.config as Partial<Cfg>);
-      break;
   }
 });
 
@@ -974,22 +611,8 @@ window.addEventListener('message', (ev: MessageEvent) => {
 /* ------------------------------------------------------------------ */
 
 (function init() {
-  const saved = (api?.getState() ?? {}) as { zen?: boolean; outline?: boolean };
-  if (saved.zen && cfg.zen) {
-    document.body.classList.add('zen');
-  }
-  if (saved.outline === false) {
-    document.body.classList.add('no-outline');
-  }
-  document.documentElement.style.setProperty('--toolbar-h', `${headerH()}px`);
   buildDocTabs();
   setDoc(0);
   fillDiagrams();
-  if (document.body.classList.contains('print')) {
-    for (const d of $$<HTMLDetailsElement>('details')) {
-      d.open = true;
-    }
-  }
-  indexLines();
   post({ command: 'ready' });
 })();

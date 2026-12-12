@@ -6,7 +6,7 @@ let
   # The rolling <nixpkgs> channel no longer packages Node 18 (EOL upstream),
   # so pull it from the last release line that still does. Node 18 is the
   # runtime of the VS Code extension host the bundled code must load on (no
-  # global File, etc.) — the same pin as crossnote's shell.nix. Keep
+  # global File, etc.) — the Node version the VS Code extension host runs. Keep
   # .tool-versions (used by CI) on the same major version.
   node18 = import
     (builtins.fetchTarball {

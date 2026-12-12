@@ -1,6 +1,7 @@
 import { ChildProcess, spawn } from 'child_process';
 import { promises as fsp } from 'fs';
 import {
+  DiagramFormat,
   DiagramResult,
   describePlantUmlStderr,
   looksLikeSvg,
@@ -26,6 +27,8 @@ export interface PlantUmlSettings {
   timeoutMs: number;
   /** Extra PlantUML arguments, e.g. `['-theme', 'cerulean']`. */
   extraArgs: string[];
+  /** Output image format. */
+  format: DiagramFormat;
 }
 
 /**
@@ -53,7 +56,20 @@ function killTree(child: ChildProcess): void {
 }
 
 function formatSeconds(ms: number): string {
-  return ms >= 10000 ? `${Math.round(ms / 1000)}` : `${+(ms / 1000).toFixed(1)}`;
+  return ms >= 10000
+    ? `${Math.round(ms / 1000)}`
+    : `${+(ms / 1000).toFixed(1)}`;
+}
+
+/** PNG signature: 89 50 4E 47 0D 0A 1A 0A. */
+function isPng(b: Buffer): boolean {
+  return (
+    b.length > 8 &&
+    b[0] === 0x89 &&
+    b[1] === 0x50 &&
+    b[2] === 0x4e &&
+    b[3] === 0x47
+  );
 }
 
 const MAX_OUTPUT_BYTES = 20 * 1024 * 1024;
@@ -114,6 +130,7 @@ export class PlantUmlRunner {
       settings.javaPath,
       settings.securityProfile,
       settings.extraArgs,
+      settings.format,
       source,
     ]);
     const hit = this.cache.get(key);
@@ -132,7 +149,7 @@ export class PlantUmlRunner {
       .then((result) => {
         // Only cache real images: configuration errors (no Java, bad path)
         // must be retried once the user fixes them.
-        if (result.svg) {
+        if (result.data) {
           this.cache.set(key, result);
           while (this.cache.size > this.cacheSize) {
             this.cache.delete(this.cache.keys().next().value as string);
@@ -220,7 +237,7 @@ export class PlantUmlRunner {
         '-jar',
         s.jarPath,
         '-pipe',
-        '-tsvg',
+        s.format === 'png' ? '-tpng' : '-tsvg',
         '-charset',
         'UTF-8',
         ...s.extraArgs,
@@ -295,18 +312,28 @@ export class PlantUmlRunner {
         if (timedOut || tooBig) {
           return; // already reported
         }
-        const stdout = Buffer.concat(out).toString('utf8');
+        const stdout = Buffer.concat(out);
         const stderr = Buffer.concat(err).toString('utf8');
-        if (looksLikeSvg(stdout)) {
-          // Syntax errors exit with 200 but still emit an error picture that
-          // pinpoints the problem — show it, flagged with the message.
+        // Syntax errors exit with 200 but still emit an error picture that
+        // pinpoints the problem: show it, flagged with the message.
+        const warning =
+          code === 0
+            ? undefined
+            : (describePlantUmlStderr(stderr) ??
+              `PlantUML exited with code ${code}.`);
+        if (s.format === 'png') {
+          if (isPng(stdout)) {
+            return finish({
+              format: 'png',
+              data: stdout.toString('base64'),
+              warning,
+            });
+          }
+        } else if (looksLikeSvg(stdout.toString('utf8'))) {
           return finish({
-            svg: stdout,
-            warning:
-              code === 0
-                ? undefined
-                : (describePlantUmlStderr(stderr) ??
-                  `PlantUML exited with code ${code}.`),
+            format: 'svg',
+            data: stdout.toString('utf8'),
+            warning,
           });
         }
         finish({

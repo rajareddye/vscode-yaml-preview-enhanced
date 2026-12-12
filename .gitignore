@@ -1,12 +1,7 @@
-.vscode-test
-*.vsix
 node_modules
 out
-.direnv
-mume
-crossnote
+*.vsix
+.vscode-test
 .vscode-test-web
+.direnv
 pnpm-debug.log*
-.mimosa
-.v2c
-.video_agent

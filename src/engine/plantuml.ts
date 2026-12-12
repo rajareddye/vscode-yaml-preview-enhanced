@@ -29,7 +29,9 @@ function dedent(text: string): string {
   if (!isFinite(min) || min === 0) {
     return text;
   }
-  return lines.map((l) => l.slice(Math.min(min, l.length - l.trimStart().length))).join('\n');
+  return lines
+    .map((l) => l.slice(Math.min(min, l.length - l.trimStart().length)))
+    .join('\n');
 }
 
 /** Does `text` contain at least one closed `@startX … @endX` block? */
@@ -96,13 +98,25 @@ export function hashString(str: string): string {
     h1 = Math.imul(h1 ^ ch, 2654435761);
     h2 = Math.imul(h2 ^ ch, 1597334677);
   }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36) + str.length.toString(36);
+  h1 =
+    Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+    Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 =
+    Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+    Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (
+    (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36) +
+    str.length.toString(36)
+  );
 }
 
+export type DiagramFormat = 'svg' | 'png';
+
 export interface DiagramResult {
-  svg?: string;
+  /** Format of `data`. */
+  format?: DiagramFormat;
+  /** SVG markup (format `svg`) or base64 (format `png`). */
+  data?: string;
   /** Set when no image could be produced. */
   error?: string;
   /** Set when an image was produced but PlantUML also reported a problem. */
@@ -110,7 +124,14 @@ export interface DiagramResult {
 }
 
 export function looksLikeSvg(s: string): boolean {
-  return /^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE[^>]*>\s*)?<svg[\s>]/i.test(s);
+  return /^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE[^>]*>\s*)?<svg[\s>]/i.test(
+    s,
+  );
+}
+
+/** PNG files start with the bytes 89 50 4E 47 0D 0A 1A 0A. */
+export function looksLikePngBase64(b64: string): boolean {
+  return b64.startsWith('iVBORw0KGgo');
 }
 
 function toBase64(text: string): string {
@@ -124,22 +145,35 @@ function toBase64(text: string): string {
 }
 
 /**
- * The SVG is shown through an `<img>` data URI on purpose: an SVG loaded as
- * an image cannot run scripts or fetch resources, and its inline `style`
+ * SVG is shown through an `<img>` data URI on purpose: an SVG loaded as an
+ * image cannot run scripts or fetch resources, and its inline `style`
  * attributes are not subject to the page's Content-Security-Policy.
  */
 export function svgToDataUri(svg: string): string {
   return `data:image/svg+xml;base64,${toBase64(svg)}`;
 }
 
+/** `data:` URI of a finished diagram, or undefined if it holds no valid image. */
+export function diagramDataUri(r: DiagramResult): string | undefined {
+  if (r.format === 'svg' && r.data && looksLikeSvg(r.data)) {
+    return svgToDataUri(r.data);
+  }
+  if (r.format === 'png' && r.data && looksLikePngBase64(r.data)) {
+    return `data:image/png;base64,${r.data}`;
+  }
+  return undefined;
+}
+
 /** Inner HTML of a diagram `<figure>` for a finished render. */
 export function diagramInnerHtml(r: DiagramResult, source: string): string {
   const src = `<details class="uml-src"><summary>PlantUML source</summary><pre>${esc(source)}</pre></details>`;
-  if (r.svg && looksLikeSvg(r.svg)) {
+  const uri = diagramDataUri(r);
+  if (uri) {
     const warn = r.warning
       ? `<div class="uml-note sev-warning">${esc(r.warning)}</div>`
       : '';
-    return `${warn}<div class="uml-paper"><img class="uml-img" alt="PlantUML diagram" src="${svgToDataUri(r.svg)}"></div>${src}`;
+    const tools = `<div class="uml-tools"><button type="button" data-act="copy-src">Copy source</button><button type="button" data-act="save-diagram">Save ${r.format === 'png' ? 'PNG' : 'SVG'}…</button></div>`;
+    return `${warn}<div class="uml-paper"><img class="uml-img" alt="PlantUML diagram" src="${uri}"></div>${tools}${src}`;
   }
   return `<div class="uml-note sev-error">${esc(r.error ?? 'The diagram could not be rendered.')}</div>${src}`;
 }

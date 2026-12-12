@@ -1,28 +1,20 @@
 export * from './types';
-export * from './pointer';
-export { parseYaml, detectSchemaRef, classifyScalar } from './parse';
-export {
-  renderPreview,
-  transformValue,
-  toJsonText,
-  toResolvedYaml,
-  compileMasks,
-  highlightJson,
-  highlightYaml,
-} from './render';
+export { parseYaml, classifyScalar } from './parse';
+export { renderPreview } from './render';
 export type { RenderResult, RenderMeta, DiagramRef } from './render';
-export {
-  compileSchema,
-  validateParsed,
-  markSchemaError,
-  parseSchemaText,
-} from './schema';
-export type { CompiledSchema } from './schema';
-export { globToRegExp, matchGlob, matchSchemaMapping } from './glob';
-export { exportJson, exportResolvedYaml, exportMarkdown } from './export';
+export { buildPage, safeJson, statusHtml } from './page';
+export type { PageOptions, ClientConfig } from './page';
+export { BASE_CSS } from './styles';
+export { exportJson, exportMarkdown } from './export';
 export { esc } from './html';
-export { linkify, parseProtocols, isAllowedUrl, classifyImageRef } from './text';
+export {
+  linkify,
+  parseProtocols,
+  isAllowedUrl,
+  classifyImageRef,
+} from './text';
 export { renderMarkdown } from './markdown';
+export { classifyImageValue, imageSrc, imgHtml, markdownImage } from './images';
 export {
   splitPlantUml,
   containsPlantUml,
@@ -30,13 +22,11 @@ export {
   hashString,
   diagramInnerHtml,
   diagramPlaceholderHtml,
+  diagramDataUri,
   describePlantUmlStderr,
   looksLikeSvg,
+  looksLikePngBase64,
   svgToDataUri,
   PLANTUML_FENCE_LANGS,
 } from './plantuml';
-export type { UmlSegment, DiagramResult } from './plantuml';
-export { buildPage, safeJson, statusHtml } from './page';
-export type { PageOptions, ClientConfig, Toggles } from './page';
-export { themeCss, BASE_CSS, THEME_NAMES, isThemeName } from './styles';
-export type { ColorScheme, ThemeName } from './styles';
+export type { UmlSegment, DiagramResult, DiagramFormat } from './plantuml';

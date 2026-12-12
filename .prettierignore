@@ -1,18 +1,18 @@
-## extensions
+## Prettier only formats these file types
 *.*
 !*.js
 !*.json
 !*.md
 !*.ts
+!*.mjs
 
 ## same as in .gitignore
 .vscode-test
 *.vsix
 node_modules
 out
-tsconfig.json
 
-## special cases
-mume
-crossnote
+## generated / hand-maintained manifests
+tsconfig.json
 package.json
+pnpm-lock.yaml
