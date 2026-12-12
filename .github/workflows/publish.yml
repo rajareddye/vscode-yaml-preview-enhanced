@@ -1,0 +1,45 @@
+name: Publish VSIX
+
+on:
+  push:
+    branches:
+      - simple_yaml_puml_rendering
+    paths:
+      - .github/workflows/publish.yml
+      - build.js
+      - package.json
+      - package.nls.json
+      - pnpm-lock.yaml
+      - src/**
+      - media/**
+      - README.md
+      - LICENSE.md
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Publish to Visual Studio Marketplace
+        run: pnpm exec vsce publish --no-dependencies --oidc
