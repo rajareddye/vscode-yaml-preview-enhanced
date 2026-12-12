@@ -24,6 +24,6 @@
   "yaml-preview-enhanced.documentTextKeys.markdownDescription": "**Document view:** keys whose string value is body text, rendered as Markdown without a label.",
   "yaml-preview-enhanced.documentFlattenKeys.markdownDescription": "**Document view:** keys that only contain other blocks. Their children are shown directly, without a heading for the key.",
   "yaml-preview-enhanced.allowRemoteImages.markdownDescription": "Also load `https://` images. Off by default, so previewing a file never makes a network request on its own. Local images (relative paths), `data:` URIs and inline `<svg>` always work.",
-  "displayName": "YAML Preview",
+  "displayName": "yaml-preview-enhanced-r",
   "description": "Preview YAML as a readable document with inline PlantUML diagrams (SVG or PNG), images and a tree view."
 }
