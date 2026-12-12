@@ -1,9 +1,9 @@
 {
-  "name": "yaml-preview-enhanced",
+  "name": "yaml-preview-enhanced-r",
   "displayName": "%displayName%",
   "description": "%description%",
   "version": "0.2.1",
-  "publisher": "yaml-preview-enhanced",
+  "publisher": "rajareddy",
   "license": "MIT",
   "icon": "media/icon.png",
   "galleryBanner": {
@@ -28,12 +28,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/OWNER/vscode-yaml-preview-enhanced.git"
+    "url": "https://github.com/rajareddye/vscode-yaml-preview-enhanced.git"
   },
   "bugs": {
-    "url": "https://github.com/OWNER/vscode-yaml-preview-enhanced/issues"
+    "url": "https://github.com/rajareddye/vscode-yaml-preview-enhanced/issues"
   },
-  "homepage": "https://github.com/OWNER/vscode-yaml-preview-enhanced#readme",
+  "homepage": "https://github.com/rajareddye/vscode-yaml-preview-enhanced#readme",
   "engines": {
     "vscode": "^1.82.0"
   },
