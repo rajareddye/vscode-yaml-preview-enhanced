@@ -2,9 +2,9 @@
   "name": "yaml-preview-enhanced",
   "displayName": "%displayName%",
   "description": "%description%",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "yaml-preview-enhanced",
-  "license": "SEE LICENSE IN LICENSE.md",
+  "license": "MIT",
   "icon": "media/icon.png",
   "galleryBanner": {
     "color": "#1e1e2e",

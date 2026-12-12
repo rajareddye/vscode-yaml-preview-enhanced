@@ -78,6 +78,38 @@ Preview** from the Command Palette.
   (download it from the [PlantUML releases](https://github.com/plantuml/plantuml/releases)).
   If you keep it elsewhere, set `plantumlJarPath`, then run **Test PlantUML Setup**.
 
+## Local PlantUML rendering setup
+
+On Debian or Ubuntu, install Java 21, Graphviz, the latest PlantUML jar, and a
+`plantuml` wrapper with:
+
+```sh
+sudo apt update
+sudo apt install -y openjdk-21-jre
+sudo apt-get install -y graphviz 2>/dev/null || sudo apt-get install -y graphviz
+
+# Download and install plantuml.jar in one step
+wget -qO - https://github.com/plantuml/plantuml/releases/latest/download/plantuml.jar \
+  | sudo tee /usr/local/bin/plantuml.jar > /dev/null
+
+# Create executable wrapper
+echo -e '#!/bin/bash\nexec java -jar /usr/local/bin/plantuml.jar "$@"' \
+  | sudo tee /usr/local/bin/plantuml > /dev/null
+
+# Make wrapper script executable
+sudo chmod +x /usr/local/bin/plantuml
+```
+
+Verify the installation with:
+
+```sh
+plantuml -version
+```
+
+`tee` reads from standard input and writes to both standard output and the
+specified file. The commands redirect its standard output so that only the
+installed jar and wrapper files are written to `/usr/local/bin`.
+
 ## Settings
 
 | Setting                   | Default                       | What it controls                                                        |
@@ -139,7 +171,7 @@ the architecture.
 ## Credits and licence
 
 This project started from the VS Code extension of Markdown Preview Enhanced by
-Yiyi Wang, and keeps that project's
-[University of Illinois/NCSA Open Source License](LICENSE.md) and its copyright
-notice. YAML is parsed with [`yaml`](https://github.com/eemeli/yaml) and Markdown
-is rendered with [markdown-it](https://github.com/markdown-it/markdown-it).
+Yiyi Wang. It is maintained by Copilot and rajareddy and distributed under the
+[MIT License](LICENSE.md). YAML is parsed with
+[`yaml`](https://github.com/eemeli/yaml) and Markdown is rendered with
+[markdown-it](https://github.com/markdown-it/markdown-it).

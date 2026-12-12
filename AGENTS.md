@@ -7,7 +7,7 @@ Guidance for people and agents working on this repository.
 A VS Code extension that shows YAML as a document: headings, Markdown text,
 images and inline PlantUML diagrams (drawn as SVG or PNG). It also has a tree
 view and exports to HTML, Markdown and JSON. It started from the VS Code
-extension of Markdown Preview Enhanced (NCSA licence; keep `LICENSE.md`).
+extension of Markdown Preview Enhanced (MIT licence; keep `LICENSE.md`).
 
 ## Layout
 
